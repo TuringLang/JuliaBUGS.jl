@@ -28,7 +28,11 @@ makedocs(;
                 "Slice Sampling" => "inference/slice_sampling.md",
                 "Sampling Output Formats" => "inference/output_formats.md",
                 "Parallel & Distributed Sampling" => "inference/parallel.md",
-                "Case Study: Debugging Lapwing Inference" => "inference/lapwing.md",
+                "Case Study: Debugging Lapwing Inference" => [
+                    "Following a Divergence" => "inference/lapwing.md",
+                    "Checking the Ring Recoveries" => "inference/lapwing-recoveries.md",
+                    "The Count Model" => "inference/lapwing-counts.md",
+                ],
             ],
             "Working with Models" => [
                 "Generated Quantities" => "inference/generated_quantities.md",

@@ -90,6 +90,16 @@ gave zero divergences in four chains of 800, but worst R̂ was 1.033 and
 minimum bulk ESS was 123. The nine Table 1 means were within 0.16 published
 SDs; do not infer good tail mixing from those means or from zero divergences.
 
+`lapwing_event.jl` reads those CSVs and prints, for each chain, the share of
+draws with `Na[2]` below a cutoff, the number of entries from above and the
+longest stay. It also counts the divergent transitions that returned inside
+the event and the transitions that evaluated a nonpositive `Na[2]` at any
+position (`min_trial_a2`). It needs no packages:
+
+```sh
+julia examples/lapwing_event.jl results original 401.71
+```
+
 `lapwing_replay.jl` compares fixed-time leapfrog paths from the same RWMH
 positions and coupled momenta at two step sizes. It oversamples the lowest
 adult counts deliberately: the failure rates are **conditional stress tests**,
