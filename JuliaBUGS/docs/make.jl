@@ -28,6 +28,7 @@ makedocs(;
                 "Slice Sampling" => "inference/slice_sampling.md",
                 "Sampling Output Formats" => "inference/output_formats.md",
                 "Parallel & Distributed Sampling" => "inference/parallel.md",
+                "Case Study: Debugging Lapwing Inference" => "inference/lapwing.md",
             ],
             "Working with Models" => [
                 "Generated Quantities" => "inference/generated_quantities.md",
