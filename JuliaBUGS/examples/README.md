@@ -83,7 +83,7 @@ To fit the same target with HMC and MH inside `Gibbs`, run:
 julia -t4 --project=examples examples/lapwing_counts.jl hybrid-results reblocked 64
 ```
 
-HMC updates reporting and census precision; 64 MH steps update the six demographic
+HMC uses ForwardDiff to update reporting and census precision; 64 MH steps update the six demographic
 coefficients and all 69 counts together. Four chains gave worst R̂ 1.0055, minimum
 bulk ESS 1,490. The [count case study](../docs/src/inference/lapwing-counts.md)
 compares this with `hybrid` (all nine reals in HMC), `windows` (five count blocks)
@@ -91,9 +91,10 @@ and `three-block` (a separate MH block for years 2–3). Use a new output direct
 for each run.
 
 `conditional-windows` keeps the same six blocks as `windows` but uses a custom
-conditional integer proposal for each window. Four chains gave worst R̂ 1.008
-and minimum bulk ESS 629. One chain had 148 retained HMC numerical errors at
-zero adults; see the case study before using this configuration for inference.
+conditional integer proposal for each window. With ForwardDiff, four chains gave
+worst R̂ 1.008 and minimum bulk ESS 629, but one chain had 148 retained HMC
+numerical errors at zero adults. Mooncake passed a replay of that HMC conditional;
+the case study distinguishes this check from the long-run mixing diagnostics.
 
 `normal-nuts` fits the Annex Normal model with AdvancedHMC, ForwardDiff, and
 dense metric adaptation. Each of four chains adapts for 700 iterations and

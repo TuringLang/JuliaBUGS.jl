@@ -60,7 +60,9 @@ All nine count means were within 0.10 of a published Normal posterior SD. But th
 
 ## What if HMC updates the continuous parameters?
 
-We also ran `Gibbs` with two blocks. Static HMC with ForwardDiff updates the eight coefficients and log census precision given the counts (three leapfrog steps of size 0.55). Then AdvancedMH makes one correlated integer move for **all 69 counts together**, given the new coefficients and precision. No count is marginalized or enumerated. For each block, invert the corresponding block of the Normal approximation's **precision** to obtain a *conditional* covariance. This sets the HMC inverse mass and, scaled by 2.38²/69, the MH increment covariance. The posterior is still the national count model.
+We also ran `Gibbs` with two blocks. Static HMC updates the eight coefficients and log census precision given the counts (three leapfrog steps of size 0.55). Then AdvancedMH makes one correlated integer move for **all 69 counts together**, given the new coefficients and precision. No count is marginalized or enumerated. For each block, invert the corresponding block of the Normal approximation's **precision** to obtain a *conditional* covariance. This sets the HMC inverse mass and, scaled by 2.38²/69, the MH increment covariance. The posterior is still the national count model.
+
+The example defaults to ForwardDiff for HMC, the backend used for all four-chain results below. To try reverse-mode Mooncake, load `Mooncake` and `ADTypes: AutoMooncake` in Julia and pass `adtype=AutoMooncake(; config=nothing)` to `fit_lapwing_counts` after including `examples/lapwing_counts.jl`. This changes only the HMC backend, not the count proposals. We have tested Mooncake on short runs, not to four-chain convergence.
 
 ```sh
 julia -t4 --project=examples examples/lapwing_counts.jl hybrid-results hybrid
@@ -92,7 +94,7 @@ Running the `[3, 75]` partition longer also helps separate initialization from p
 
 ## Spend more of each sweep on the slow block
 
-Keep the `[3, 75]` partition, but take **64 MH steps with the same three conditioning values** before starting another HMC trajectory. Each MH proposal uses the latest accepted state. The number 64 is a tested setting, not an optimum. The sampler map is `OrderedDict(h => (hmc, AutoForwardDiff()), m => (mh, 64))`; both transitions come from their usual packages.
+Keep the `[3, 75]` partition, but take **64 MH steps with the same three conditioning values** before starting another HMC trajectory. Each MH proposal uses the latest accepted state. The number 64 is a tested setting, not an optimum. The sampler map is `OrderedDict(h => (hmc, adtype), m => (mh, 64))`; both transitions come from their usual packages.
 
 ```sh
 julia -t4 --project=examples examples/lapwing_counts.jl results-64 reblocked 64
@@ -135,14 +137,26 @@ using Distributions, ForwardDiff
 ForwardDiff.derivative(λ -> logpdf(Poisson(λ), 0), 0.0)  # NaN; right derivative is −1
 ```
 
-**A backend setting restored HMC at the failing state without changing the model.** In an isolated project with ForwardDiff as a dependency, put this in `LocalPreferences.toml` and restart Julia:
+**The same state does not break the recommended `reblocked 64` configuration.** Its HMC block differentiates only the two reporting coefficients and log census precision; none controls the Poisson recruitment rate. At the saved zero-adult state, default ForwardDiff produced three finite derivatives that agreed with finite differences. The long `reblocked 64` run included five retained draws with zero adults and no retained HMC numerical errors across any chain.
+
+**Mooncake differentiated all nine continuous parameters at zero adults.** With `AutoMooncake(; config=nothing)` on the graph evaluator, the log density was unchanged and all nine derivatives agreed with finite differences (largest absolute error divided by one plus the absolute finite-difference value: 8.1 × 10⁻⁷). With the counts held at the failing state, the same HMC trajectory length, metric, step size and seed gave 232 distinct `alphaa` values in 256 records, with no numerical errors (Mooncake 0.5.74, Julia 1.12.7). No ForwardDiff preference was needed. The window proposals still use ForwardDiff for the gradient and Hessian of their *Normal approximation*, not for HMC on the count target.
+
+We also checked that HMC saw the latest counts as the windows moved. Over 512 alternating sweeps from a separate start, its stored log density matched a fresh evaluation conditional on that sweep's counts every time; the largest scaled gradient difference from finite differences was 7.2 × 10⁻⁵. HMC accepted 459 times with no numerical errors, and all five count windows moved. This checks the block updates, not posterior convergence.
+
+For comparison, the ForwardDiff replay required the following `LocalPreferences.toml` setting in an isolated project and a Julia restart:
 
 ```toml
 [ForwardDiff]
 nansafe_mode = true
 ```
 
-With ForwardDiff 1.5.0 and Distributions 0.25.136, the scalar derivative became −1. On the saved zero-adult state, all nine derivatives agreed with finite differences (maximum absolute difference divided by one plus the absolute finite-difference value: 8.1 × 10⁻⁷). Holding the counts there, the same HMC block produced 232 distinct `alphaa` values in 256 records, with no numerical errors. This tests the failure directly. The long six-block run in the table used the **default** setting; we have not measured how often the full alternating chain visits zero with NaN-safe mode enabled.
+With ForwardDiff 1.5.0 and Distributions 0.25.136, the scalar derivative became −1 and the fixed-count replay also gave 232 distinct `alphaa` values with no numerical errors. These replays test the HMC conditional; they do not estimate how often an alternating chain visits zero. The long six-block run in the table used ForwardDiff with its default settings.
+
+**Time a sweep separately from compilation.** On the graph evaluator, `Gibbs` reuses the reverse-mode Mooncake preparation for each HMC block in each chain. It supplies the latest counts and recomputes the starting gradient: the previous sweep's gradient belongs to a different conditional if any counts moved. Preparing Mooncake twice per sweep took 205 ms per complete sweep; reusing its preparation took 142 ms. These are medians of 64 warm, single-threaded six-block sweeps with the same seed and proposals. Allocations fell from 165 to 150 MB per sweep. Both runs used Mooncake and excluded compilation, output and finite-difference checks.
+
+In a separate profile of 96 warm sweeps, 41% of stack samples were in AdvancedHMC and 51% in the five count-window proposals. Optimizing Mooncake alone would not remove that proposal cost.
+
+For a short pilot, call `fit_lapwing_counts("pilot"; method="conditional-windows", burn=32, keep=64, thin=1)` after including `examples/lapwing_counts.jl`. Each chain logs its start and first retained draw; on longer runs it also reports every 1,000 retained draws. Progress messages are not checkpoints: the example writes each chain's CSV only after the chain finishes.
 
 For estimates from this example, we prefer the repeated mixed MH block above. For JuliaBUGS development, the six-block run exposes two separate needs: a way to give proposals the conditioning values in both sampling and Hastings-ratio calculations (the example caches the fitted mean and covariance factor per chain and window), and a diagnostic that identifies a finite factor whose derivative failed at a valid state. Raising HMC acceptance or excluding zero adults would not repair that derivative; excluding zero would change the model.
 

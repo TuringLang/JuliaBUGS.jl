@@ -31,7 +31,13 @@ function AdvancedMH.propose(
 end
 
 function lapwing_hybrid(
-    model, names, covariance, method="hybrid"; mh_steps=1, relaxation=nothing
+    model,
+    names,
+    covariance,
+    method="hybrid";
+    mh_steps=1,
+    relaxation=nothing,
+    adtype=AutoForwardDiff(),
 )
     vars = JuliaBUGS.Model.model_parameters(model)
     iscount(v) = getsym(v) in (:Na, :N1)
@@ -62,7 +68,7 @@ function lapwing_hybrid(
         metric=DenseEuclideanMetric(Matrix(block_cov(flat_order(h)))),
     )
     blocks = OrderedDict()
-    blocks[h] = (hmc, AutoForwardDiff())
+    blocks[h] = (hmc, adtype)
     mh_groups = if windows
         [
             intersect(
@@ -105,6 +111,7 @@ function lapwing_count_chain(
     method="joint",
     mh_steps=1,
     relaxation=nothing,
+    adtype=AutoForwardDiff(),
     keep=if method == "joint"
         8000
     elseif method == "conditional-windows"
@@ -142,7 +149,7 @@ function lapwing_count_chain(
         JuliaBUGS.set_evaluation_mode(graph, JuliaBUGS.UseGeneratedLogDensityFunction())
     end
     sampler = if hybrid
-        lapwing_hybrid(graph, names, covariance, method; mh_steps, relaxation)
+        lapwing_hybrid(graph, names, covariance, method; mh_steps, relaxation, adtype)
     else
         vars = JuliaBUGS.Model.model_parameters(model)
         order = Int[indexin(vars, names)...]
@@ -161,11 +168,23 @@ function lapwing_count_chain(
         for (k, acc) in enumerate(mh_accept)
             push!(acc, state.sub_states[groups[k + 1]].accepted)
         end
+        if n == 1 || n % 1000 == 0
+            println(
+                "Gibbs chain $i: retained $n/$keep draws; HMC errors in saved draws: $(sum(numerical_error))",
+            )
+            flush(stdout)
+        end
     end
     x = JuliaBUGS.getparams(model)
     lp = logdensity(model, x)
     @assert isfinite(lp) &&
         isapprox(lp, logdensity(graph, JuliaBUGS.getparams(graph)); atol=1e-8, rtol=0)
+    if hybrid
+        println(
+            "Starting Gibbs chain $i ($adtype): discard $burn, retain $keep, thin by $thin"
+        )
+        flush(stdout)
+    end
     draws = sample(
         Xoshiro((hybrid ? 11700 : 10700) + i),
         model,
