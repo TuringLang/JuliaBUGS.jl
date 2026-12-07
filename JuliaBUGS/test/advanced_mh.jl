@@ -102,6 +102,51 @@ using JuliaBUGS: @model, EnumeratedSampler, Gibbs, gibbs_internal
         @test mean(x[y .== 1]) ≈ 0.9 atol = 0.03
     end
 
+    @testset "Joint MH block on mixed support" begin
+        model_def = @bugs begin
+            k ~ dbern(0.5)
+            n ~ dpois(1 + k)
+            y ~ dpois(n + 1)
+            b ~ Normal(k, 1)
+            w ~ Normal(b, 1)
+        end
+        model = compile(model_def, (; y=0, w=0.5), (; k=0, n=1, b=0.0))
+        block = JuliaBUGS.Model.model_parameters(model)
+        proposals = Dict(
+            @varname(k) => Bernoulli(0.5),
+            @varname(n) => Poisson(1),
+            @varname(b) => Normal(0.5, 1),
+        )
+        mh = StaticMH([proposals[v] for v in block])
+        sampler = Gibbs(model, OrderedDict(block => (mh, 3)))
+        # With only one block, a sweep is exactly three ordinary MH transitions.
+        plain = sample(
+            StableRNG(123),
+            model,
+            mh,
+            10;
+            thinning=3,
+            progress=false,
+            initial_params=JuliaBUGS.getparams(model),
+        )
+        repeated = sample(StableRNG(123), model, sampler, 10; progress=false)
+        @test [d.params for d in repeated] == [d.params for d in plain]
+        @test_throws ArgumentError Gibbs(model, OrderedDict(block => (mh, 0)))
+        draws = sample(
+            StableRNG(124), model, sampler, 12_000; discard_initial=500, progress=false
+        )
+        # y=0 tilts the Poisson mass by exp(-n), giving n|k,y ~ Pois((1+k)/e).
+        # w=0.5 is equidistant from both k values and leaves their odds unchanged.
+        pk = 1 / (1 + exp(1 - exp(-1)))
+        @test mean(d.params[@varname(k)] for d in draws) ≈ pk atol = 0.035
+        @test mean(d.params[@varname(n)] for d in draws) ≈ (1 + pk) / ℯ atol = 0.05
+        for k in 0:1
+            @test mean(d.params[@varname(b)] for d in draws if d.params[@varname(k)] == k) ≈
+                (k + 0.5) / 2 atol = 0.05
+        end
+        @test_throws ArgumentError Gibbs(model, OrderedDict(block => EnumeratedSampler()))
+    end
+
     @testset "Gibbs retargets adaptive MH state" begin
         model_def = @bugs begin
             x ~ Normal(0, 1)

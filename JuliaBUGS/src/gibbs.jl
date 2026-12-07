@@ -66,15 +66,27 @@ struct EnumeratedSampler <: AbstractMCMC.AbstractSampler end
 
 validate_gibbs_component(::BUGSModel, _variables, _node_types, _sampler) = nothing
 
+function _select_gibbs_component_sampler(
+    node_types, (sampler, steps)::Tuple{AdvancedMH.MetropolisHastings,Integer}
+)
+    steps > 0 || throw(ArgumentError("The number of MH steps per sweep must be positive."))
+    selected = _select_gibbs_component_sampler(node_types, sampler)
+    return selected isa EnumeratedSampler ? selected : (selected, steps)
+end
+
 function _select_gibbs_component_sampler(node_types, sampler)
     finite_discrete = node_types .=== :discrete_finite
     if all(finite_discrete)
         return EnumeratedSampler()
     elseif any(finite_discrete)
+        # A mixed block cannot be enumerated, but MH can move on its joint support.
+        if sampler isa AdvancedMH.MetropolisHastings
+            return sampler
+        end
         throw(
             ArgumentError(
-                "Finite discrete variables must form a separate Gibbs block so that " *
-                "they can be sampled exactly from their full conditional.",
+                "Put finite discrete variables in a separate block for exact Gibbs, " *
+                "or use MetropolisHastings with a proposal on the block's joint support.",
             ),
         )
     elseif sampler isa EnumeratedSampler
@@ -108,6 +120,11 @@ using potentially different sampling algorithms. It automatically handles variab
 expansion for array parameters and ensures gradient-based samplers have explicit
 AD backends. A block consisting only of finite discrete variables is always updated
 exactly with `EnumeratedSampler`, irrespective of the sampler supplied for that block.
+A block mixing finite discrete variables with other parameter types can instead use
+`AdvancedMH.MetropolisHastings`. Its proposal must keep integer coordinates integer
+and allow continuous coordinates to explore their continuous support.
+Use `(mh_sampler, n)` to take `n` Metropolis transitions on the same full conditional
+per sweep before advancing the next block. All-finite blocks still draw exactly once.
 
 # Arguments
 - `model`: The BUGSModel to sample from

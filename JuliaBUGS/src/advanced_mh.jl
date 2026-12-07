@@ -2,16 +2,29 @@ function gibbs_internal(
     rng::Random.AbstractRNG,
     cond_model::BUGSModel,
     sampler::AdvancedMH.MHSampler,
-    state=nothing,
+    state=nothing;
+    steps=1,
 )
     logdensitymodel = AbstractMCMC.LogDensityModel(cond_model)
     transition, state = _step_gibbs_component_after_initialization(
         rng, logdensitymodel, sampler, state; initial_params=getparams(cond_model)
     )
+    for _ in 2:steps
+        transition, state = AbstractMCMC.step(rng, logdensitymodel, sampler, state)
+    end
 
     params = transition.params isa AbstractArray ? transition.params : [transition.params]
     updated_model = initialize!(cond_model, params)
     return updated_model.evaluation_env, state
+end
+
+function gibbs_internal(
+    rng::Random.AbstractRNG,
+    cond_model::BUGSModel,
+    (sampler, steps)::Tuple{AdvancedMH.MetropolisHastings,Integer},
+    state=nothing,
+)
+    return gibbs_internal(rng, cond_model, sampler, state; steps)
 end
 
 function gibbs_internal(
