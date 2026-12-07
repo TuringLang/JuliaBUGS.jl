@@ -670,7 +670,9 @@ using StatsBase: mode
             @test mean(exp.(log_σ_samples)) > 0.1 && mean(exp.(log_σ_samples)) < 3  # Wider range for σ
         end
 
-        @testset "Continuous blocks target their full conditionals" begin
+        @testset "Continuous blocks target their full conditionals: $adtype" for adtype in (
+            ADTypes.AutoForwardDiff(), ADTypes.AutoMooncake(; config=nothing)
+        )
             model_def = @bugs begin
                 x ~ Normal(0, 1)
                 y ~ Normal(x, 1)
@@ -680,7 +682,7 @@ using StatsBase: mode
             gibbs = Gibbs(
                 model,
                 OrderedDict(
-                    @varname(x) => (HMC(0.2, 5), ADTypes.AutoForwardDiff()),
+                    @varname(x) => (HMC(0.2, 5), adtype),
                     @varname(y) => RWMH([Normal(0, 0.8)]),
                 ),
             )

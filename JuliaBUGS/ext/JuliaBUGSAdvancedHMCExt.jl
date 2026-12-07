@@ -47,12 +47,11 @@ end
 
 function JuliaBUGS.gibbs_internal(
     rng::Random.AbstractRNG,
-    cond_model::BUGSModel,
-    sampler_tuple::Tuple{<:AdvancedHMC.AbstractHMCSampler,<:ADTypes.AbstractADType},
+    ad_model::BUGSModelWithGradient,
+    sampler::AdvancedHMC.AbstractHMCSampler,
     state=nothing,
 )
-    sampler, ad_backend = sampler_tuple
-    ad_model = BUGSModelWithGradient(cond_model, ad_backend)
+    cond_model = ad_model.base_model
     logdensitymodel = AbstractMCMC.LogDensityModel(ad_model)
 
     if isnothing(state)

@@ -1,11 +1,12 @@
 function gibbs_internal(
     rng::Random.AbstractRNG,
-    cond_model::BUGSModel,
+    model::Model.BUGSModelLike,
     sampler::AdvancedMH.MHSampler,
     state=nothing;
     steps=1,
 )
-    logdensitymodel = AbstractMCMC.LogDensityModel(cond_model)
+    cond_model = Model.base_bugs_model(model)
+    logdensitymodel = AbstractMCMC.LogDensityModel(model)
     transition, state = _step_gibbs_component_after_initialization(
         rng, logdensitymodel, sampler, state; initial_params=getparams(cond_model)
     )
@@ -25,29 +26,6 @@ function gibbs_internal(
     state=nothing,
 )
     return gibbs_internal(rng, cond_model, sampler, state; steps)
-end
-
-function gibbs_internal(
-    rng::Random.AbstractRNG,
-    cond_model::BUGSModel,
-    sampler_tuple::Tuple{<:AdvancedMH.MHSampler,<:ADTypes.AbstractADType},
-    state=nothing,
-)
-    sampler, ad_backend = sampler_tuple
-    ad_model = BUGSModelWithGradient(cond_model, ad_backend)
-    logdensitymodel = AbstractMCMC.LogDensityModel(ad_model)
-    transition, state = _step_gibbs_component_after_initialization(
-        rng,
-        logdensitymodel,
-        sampler,
-        state;
-        initial_params=getparams(cond_model),
-        n_adapts=0,
-    )
-
-    params = transition.params isa AbstractArray ? transition.params : [transition.params]
-    updated_model = initialize!(cond_model, params)
-    return updated_model.evaluation_env, state
 end
 
 function transition_params_and_stats(
