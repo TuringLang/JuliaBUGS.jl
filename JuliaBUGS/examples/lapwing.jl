@@ -15,7 +15,8 @@ function lapwing_survivors(counts, n, p)
     return counts == 1 ? Binomial(Int(n), p) : Normal(n * p, sqrt(n * p * (1 - p)))
 end
 function lapwing_recovery(i, juvenile, adult, reporting)
-    p = zeros(eltype(adult), length(adult) + 1)
+    T = promote_type(typeof(juvenile), eltype(adult), eltype(reporting))
+    p = fill!(similar(adult, T, length(adult) + 1), zero(T))
     alive = one(juvenile)
     for j in i:length(adult)
         survival = j == i ? juvenile : adult[j]

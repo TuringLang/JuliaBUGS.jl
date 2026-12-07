@@ -66,6 +66,35 @@ worst R̂ across 78 parameters was 1.54 and the lowest bulk ESS was 37.
 Even though the observation variance averaged 28,126 (near the Normal model's
 28,599), these are not converged estimates of the count-model posterior.
 
+For the **national Poisson/binomial fit**, run:
+
+```sh
+julia -t4 --project=examples examples/lapwing_counts.jl results
+```
+
+This uses AdvancedMH with correlated increments rounded only for counts. Only
+the proposal uses Normal-model curvature. The original count target gave a
+worst R̂ of 1.0018 and minimum bulk/tail ESS of 2,203/2,944 in four chains of
+899,900 moves. The output directory contains the retained draws and diagnostics.
+
+To fit the same target with HMC and MH inside `Gibbs`, run:
+
+```sh
+julia -t4 --project=examples examples/lapwing_counts.jl hybrid-results reblocked 64
+```
+
+HMC updates reporting and census precision; 64 MH steps update the six demographic
+coefficients and all 69 counts together. Four chains gave worst R̂ 1.0055, minimum
+bulk ESS 1,490. The [count case study](../docs/src/inference/lapwing-counts.md)
+compares this with `hybrid` (all nine reals in HMC), `windows` (five count blocks)
+and `three-block` (a separate MH block for years 2–3). Use a new output directory
+for each run.
+
+`conditional-windows` keeps the same six blocks as `windows` but uses a custom
+conditional integer proposal for each window. Four chains gave worst R̂ 1.008
+and minimum bulk ESS 629. One chain had 148 retained HMC numerical errors at
+zero adults; see the case study before using this configuration for inference.
+
 `normal-nuts` fits the Annex Normal model with AdvancedHMC, ForwardDiff, and
 dense metric adaptation. Each of four chains adapts for 700 iterations and
 retains 600 draws. All 2,400 retained draws hit the configured maximum tree

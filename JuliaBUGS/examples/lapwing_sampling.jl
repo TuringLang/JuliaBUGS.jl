@@ -94,8 +94,8 @@ const normal_scales = (;
     betal=0.004,
 )
 
-# Estimate a proposal covariance once. Every MH step still uses the BUGS target.
-function normal_rwmh(model)
+# The mode and curvature are proposal inputs. MH still uses the BUGS target.
+function normal_mode_curvature(model)
     x0 = JuliaBUGS.getparams(model)
     s = [normal_scales[getsym(v)] for v in JuliaBUGS.Model.model_parameters(model)]
     f(u) = -logdensity(model, x0 + s .* u)
@@ -103,6 +103,11 @@ function normal_rwmh(model)
         f, zero(x0), Optim.LBFGS(), Optim.Options(; iterations=1000, g_tol=1e-5)
     )
     H = Symmetric(finite_difference_hessian(f, Optim.minimizer(fit)))
+    return x0 + s .* Optim.minimizer(fit), H, s
+end
+
+function normal_rwmh(model)
+    _, H, s = normal_mode_curvature(model)
     covariance = Diagonal(s) * inv(cholesky(H)) * Diagonal(s)
     return RWMH(MvNormal(Symmetric(covariance * (2.38^2 / length(s)))))
 end

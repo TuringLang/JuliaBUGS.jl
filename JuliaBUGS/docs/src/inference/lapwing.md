@@ -17,7 +17,7 @@ The three fits, compared on the first 400 retained draws from each of four chain
 
 The cutoff 401.71 is a held-out fifth percentile of `Na[2]`, defined [below](#A-reference-that-does-not-use-gradients). The rows used 48,746, 41,621 and 54,016 gradient evaluations. No prior or likelihood changes between them, and the sampler is stock AdvancedHMC throughout. The better-checked result for this model remains the long random-walk reference; this page is about what the NUTS warnings meant, not a recommendation of a NUTS fit.
 
-Two shorter notes cover a [posterior predictive check of the ring recoveries](lapwing-recoveries.md) and the [count version of the model](lapwing-counts.md), which is a different target.
+The [national Poisson/binomial fit](lapwing-counts.md) uses a correlated integer proposal rather than NUTS. It gives similar regression estimates but a different year-two adult population. A separate note [checks the ring recoveries](lapwing-recoveries.md) in the Normal fit.
 
 ## The model: two observations of one population
 
