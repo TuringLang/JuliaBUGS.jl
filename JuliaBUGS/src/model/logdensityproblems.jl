@@ -234,6 +234,11 @@ function _prepare_logdensity_gradient(
     if model.evaluation_mode isa UseGeneratedLogDensityFunction
         problem = _GeneratedLogDensity(model.log_density_computation_function)
         return AbstractPPL.prepare(adtype, problem, x; scratch=(model.evaluation_env,))
+    elseif adtype isa ADTypes.AutoMooncake && model.evaluation_mode isa UseGraph
+        # The graph stays fixed in a Gibbs block, but the other blocks change its inputs.
+        problem =
+            (q, env) -> _logdensity_for_gradient(q, BUGSModel(model; evaluation_env=env))
+        return AbstractPPL.prepare(adtype, problem, x; context=(model.evaluation_env,))
     elseif adtype isa ADTypes.AutoMooncake
         # Mooncake's forward-mode path currently treats AbstractPPL context
         # arguments as AD inputs, but reverse mode can capture the model here so
@@ -253,7 +258,15 @@ function LogDensityProblems.logdensity_and_gradient(
     model::BUGSModelWithGradient, x::AbstractVector
 )
     try
-        logp, grad = AbstractPPL.value_and_gradient!!(model.prep, x)
+        base = model.base_model
+        logp, grad =
+            if model.adtype isa ADTypes.AutoMooncake && base.evaluation_mode isa UseGraph
+                AbstractPPL.value_and_gradient!!(
+                    model.prep, x; context=(base.evaluation_env,)
+                )
+            else
+                AbstractPPL.value_and_gradient!!(model.prep, x)
+            end
         return (logp, copy(grad))
     catch e
         T = float(eltype(x))

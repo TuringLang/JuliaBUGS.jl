@@ -257,7 +257,7 @@ allowing for future extensions and alternative state representations.
 abstract type AbstractGibbsState end
 
 """
-    GibbsState{E<:NamedTuple,C,T} <: AbstractGibbsState
+    GibbsState{E<:NamedTuple,C,T,G} <: AbstractGibbsState
 
 State for the Gibbs sampler containing current values and cached information.
 
@@ -270,6 +270,7 @@ State for the Gibbs sampler containing current values and cached information.
 - `evaluation_env::E`: Current values of all variables in the model
 - `cached_conditioned_models::C`: Pre-computed conditioned models for each parameter group
 - `sub_states::T`: States from sub-samplers (e.g., adaptation state for HMC/NUTS)
+- `gradient_models::G`: Chain-local AD preparations that accept new conditioning values
 
 # Notes
 The evaluation environment contains the current values of all variables (parameters,
@@ -277,10 +278,24 @@ data, and deterministic nodes). The cached conditioned models avoid recomputing
 the conditioning at each iteration. Sub-states allow stateful samplers like HMC
 to maintain their adaptation information across Gibbs iterations.
 """
-struct GibbsState{E<:NamedTuple,C,T} <: AbstractGibbsState
+struct GibbsState{E<:NamedTuple,C,T,G} <: AbstractGibbsState
     evaluation_env::E
     cached_conditioned_models::C
     sub_states::T  # States from sub-samplers (HMC, NUTS, etc.)
+    gradient_models::G
+end
+
+function _gibbs_gradient_model(state, group, model, adtype)
+    if adtype isa ADTypes.AutoMooncake && model.evaluation_mode isa UseGraph
+        cached = get(state.gradient_models, group, nothing)
+        if cached !== nothing &&
+            cached.adtype === adtype &&
+            typeof(cached.base_model) === typeof(model)
+            return BUGSModelWithGradient(adtype, cached.prep, model)
+        end
+        return state.gradient_models[group] = BUGSModelWithGradient(model, adtype)
+    end
+    return BUGSModelWithGradient(model, adtype)
 end
 
 function gibbs_internal(
@@ -520,7 +535,12 @@ function AbstractMCMC.step(
     end
     sub_states = Dict{Any,Any}()
     return model.evaluation_env,
-    GibbsState(model.evaluation_env, cached_conditioned_models, sub_states)
+    GibbsState(
+        model.evaluation_env,
+        cached_conditioned_models,
+        sub_states,
+        Dict{N,BUGSModelWithGradient}(),
+    )
 end
 
 """
@@ -562,19 +582,15 @@ function AbstractMCMC.step(
         sub_sampler = sampler.sampler_map[variables_to_update]
         sub_state = get(state.sub_states, variables_to_update, nothing)
 
+        if sub_sampler isa Tuple{<:AbstractMCMC.AbstractSampler,<:ADTypes.AbstractADType}
+            sub_sampler, adtype = sub_sampler
+            cond_model = _gibbs_gradient_model(
+                state, variables_to_update, cond_model, adtype
+            )
+        end
         if !isnothing(sub_state)
-            θ_new = getparams(cond_model)
-
-            if sub_sampler isa
-                Tuple{<:AbstractMCMC.AbstractSampler,<:ADTypes.AbstractADType}
-                _, ad_backend = sub_sampler
-                logdensitymodel = AbstractMCMC.LogDensityModel(
-                    Model.BUGSModelWithGradient(cond_model, ad_backend)
-                )
-            else
-                logdensitymodel = AbstractMCMC.LogDensityModel(cond_model)
-            end
-
+            θ_new = getparams(Model.base_bugs_model(cond_model))
+            logdensitymodel = AbstractMCMC.LogDensityModel(cond_model)
             sub_state = AbstractMCMC.setparams!!(logdensitymodel, sub_state, θ_new)
         end
 
@@ -587,7 +603,12 @@ function AbstractMCMC.step(
         end
     end
     return evaluation_env,
-    GibbsState(evaluation_env, state.cached_conditioned_models, state.sub_states)
+    GibbsState(
+        evaluation_env,
+        state.cached_conditioned_models,
+        state.sub_states,
+        state.gradient_models,
+    )
 end
 
 # The component samplers keep their own statistics, which `Gibbs` does not aggregate.
