@@ -592,25 +592,66 @@ using JuliaBUGS.Model:
     @testset "Edge cases" begin
         @testset "Multivariate discrete variables" begin
             multinomial_def = @bugs begin
-                mu ~ Normal(0, 1)
-                counts[1:3] ~ dmulti(p[1:3], 1)
-                y ~ Normal(mu + counts[1], 1)
+                mu ~ dnorm(0, 1)
+                c[1:3] ~ dmulti(p[1:3], 1)
+                y ~ dnorm(mu + c[1], 1)
             end
             p = [0.2, 0.3, 0.5]
+            y = 1.75
 
-            latent = settrans(compile(multinomial_def, (; p, y=0.0)), true)
-            fallback = @test_logs(
-                (:warn, r"falling back to UseGraph mode"),
-                set_evaluation_mode(latent, UseAutoMarginalization())
+            latent = set_evaluation_mode(
+                settrans(compile(multinomial_def, (; p, y)), true), UseAutoMarginalization()
+            )
+            @test latent.evaluation_mode isa UseAutoMarginalization
+            @test LogDensityProblems.dimension(latent) == 1
+            for mu in (-1.0, 0.25, 2.0)
+                likelihood =
+                    p[1] * pdf(Normal(mu + 1, 1), y) + (1 - p[1]) * pdf(Normal(mu, 1), y)
+                @test LogDensityProblems.logdensity(latent, [mu]) ≈
+                    logpdf(Normal(), mu) + log(likelihood)
+            end
+
+            # Count ordered pairs of categorical draws: distinct categories contribute twice.
+            two_trials = @bugs begin
+                c[1:3] ~ dmulti(p[1:3], 2)
+                y ~ dnorm(2 * c[1] - c[2], 1)
+            end
+            model = set_evaluation_mode(
+                settrans(compile(two_trials, (; p, y)), true), UseAutoMarginalization()
+            )
+            mass = Dict{NTuple{3,Int},Float64}()
+            for i in 1:3, j in 1:3
+                c = ntuple(k -> (i == k) + (j == k), 3)
+                mass[c] = get(mass, c, 0.0) + p[i] * p[j] * pdf(Normal(2c[1] - c[2], 1), y)
+            end
+            @test LogDensityProblems.logdensity(model, Float64[]) ≈ log(sum(values(mass)))
+            rng = StableRNG(74)
+            draws = [
+                Tuple(forward_sample_generated_quantities!!(rng, model).c) for _ in 1:3000
+            ]
+            @test all(c -> haskey(mass, c), draws)
+            for (c, w) in mass
+                @test count(==(c), draws) / length(draws) ≈ w / sum(values(mass)) atol =
+                    0.03
+            end
+
+            @model function capped_counts((; c, y), n, probs)
+                c[1:2] ~ Multinomial(n, probs)
+                y ~ Normal(c[1], 1)
+            end
+            marginalize(n, data) = set_evaluation_mode(
+                settrans(capped_counts(data, n, [0.4, 0.6]), true),
+                UseAutoMarginalization(),
+            )
+            @test marginalize(255, (; y)).evaluation_mode isa UseAutoMarginalization
+            fallback = @test_logs (:warn, r"falling back to UseGraph mode") marginalize(
+                256, (; y)
             )
             @test fallback.evaluation_mode isa UseGraph
-
-            observed = settrans(
-                compile(multinomial_def, (; p, counts=[0, 1, 0], y=0.0)), true
-            )
-            marginalized = set_evaluation_mode(observed, UseAutoMarginalization())
-            @test marginalized.evaluation_mode isa UseAutoMarginalization
-            @test LogDensityProblems.dimension(marginalized) == 1
+            observed = marginalize(256, (; c=[8, 248], y))
+            @test observed.evaluation_mode isa UseAutoMarginalization
+            @test LogDensityProblems.logdensity(observed, Float64[]) ≈
+                logpdf(Binomial(256, 0.4), 8) + logpdf(Normal(8, 1), y)
         end
 
         @testset "Model with no discrete finite variables" begin

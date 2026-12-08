@@ -421,8 +421,15 @@ Enable auto-marginalization on a compiled model:
     model = set_evaluation_mode(model, UseAutoMarginalization())
 
 Requires transformed space. Marginalization supports finite univariate discrete latents such as
-Categorical and Bernoulli. A multivariate discrete latent such as `dmulti`
-causes a warning and falls back to `UseGraph()` mode.
+Categorical and Bernoulli. For `dmulti(p, n)` with fixed `n` trials and `K` categories,
+it sums over the `binomial(n + K - 1, K - 1)` possible count vectors (the `K` one-hot
+vectors when `n = 1`). If a latent multinomial has more than 256 possible vectors when
+the mode is selected, JuliaBUGS warns and falls back to `UseGraph()`. This limit is per
+latent, not a bound on total work. Observed counts are scored directly, without enumeration.
+Other multivariate discrete latents still cause a warning and fallback.
+
+Reconstructed counts use the model array's element type. To get integer vectors for an
+entirely latent `c[1:K]`, pass `c=Vector{Union{Missing,Int}}(missing, K)` in the data.
 
 See [Evaluation Modes](evaluation_modes.md) for more on `set_evaluation_mode`. A quantity
 derived from a marginalized discrete latent — for example a predicted observation or the
