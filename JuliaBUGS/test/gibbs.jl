@@ -811,6 +811,54 @@ using StatsBase: mode
             @test mean(chain[:y]) ≈ 2 / 3 atol = 0.06
         end
 
+        @testset "Graph-mode Mooncake preparation is reused across Gibbs sweeps" begin
+            model_def = @bugs begin
+                x ~ Normal(0, 1)
+                for i in 1:2
+                    n[i] ~ dpois(exp(x))
+                    y[i] ~ dnorm(n[i], 1)
+                end
+            end
+            model = compile(model_def, (; y=[2.0, 5.0]), (; x=0.0, n=[1, 4]))
+            adtype = ADTypes.AutoMooncake(; config=nothing)
+            x_block = [@varname(x)]
+            gibbs = Gibbs(
+                model,
+                OrderedDict(
+                    @varname(x) => (HMC(0.2, 5), adtype),
+                    @varname(n) => StaticMH([Poisson(2), Poisson(5)]),
+                ),
+            )
+            lmodel = AbstractMCMC.LogDensityModel(model)
+
+            _, state0 = AbstractMCMC.step(StableRNG(101), lmodel, gibbs)
+            _, other0 = AbstractMCMC.step(StableRNG(102), lmodel, gibbs)
+            @test isempty(state0.gradient_models)
+            @test state0.gradient_models !== other0.gradient_models
+
+            _, state1 = AbstractMCMC.step(StableRNG(101), lmodel, gibbs, state0)
+            @test haskey(state1.gradient_models, x_block)
+            cached_prep = state1.gradient_models[x_block].prep
+
+            _, state2 = AbstractMCMC.step(StableRNG(101), lmodel, gibbs, state1)
+            @test state2.gradient_models[x_block].prep === cached_prep
+
+            # Swapping evaluation_env on the reused preparation must match a fresh one.
+            updated_n = convert(typeof(state1.evaluation_env.n), [6, 1])
+            updated_env = merge(state1.evaluation_env, (; n=updated_n))
+            updated_cond = JuliaBUGS.BUGSModel(
+                state1.cached_conditioned_models[x_block]; evaluation_env=updated_env
+            )
+            reused = JuliaBUGS.BUGSModelWithGradient(adtype, cached_prep, updated_cond)
+            fresh = JuliaBUGS.BUGSModelWithGradient(updated_cond, adtype)
+            q = [0.75]
+            lp_reused, g_reused = LogDensityProblems.logdensity_and_gradient(reused, q)
+            lp_fresh, g_fresh = LogDensityProblems.logdensity_and_gradient(fresh, q)
+            @test lp_reused ≈ lp_fresh
+            @test g_reused ≈ g_fresh
+            @test g_reused[1] ≈ -q[1] + sum(updated_env.n) - 2 * exp(q[1])
+        end
+
         @testset "Finite discrete blocks use exact Gibbs updates" begin
             model_def = @bugs begin
                 k ~ Bernoulli(0.5)
