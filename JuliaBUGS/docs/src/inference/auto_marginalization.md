@@ -430,6 +430,12 @@ Other multivariate discrete latents still cause a warning and fallback.
 Reconstructed counts use the model array's element type. To get integer vectors for an
 entirely latent `c[1:K]`, pass `c=Vector{Union{Missing,Int}}(missing, K)` in the data.
 
+`Gibbs` also composes with `UseAutoMarginalization()`: on a marginalized model it runs
+collapsed Gibbs over only the continuous parameter blocks (keeping marginalized discrete
+latents summed out inside each block's conditional), and recovers the discrete latents
+during chain reconstruction just like NUTS. Omit marginalized discrete variables from the
+`Gibbs` sampler map.
+
 See [Evaluation Modes](evaluation_modes.md) for more on `set_evaluation_mode`. A quantity
 derived from a marginalized discrete latent — for example a predicted observation or the
 latent state itself — is a [generated quantity](generated_quantities.md); it is excluded from

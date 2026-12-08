@@ -500,10 +500,6 @@ end
 Check if a distribution is discrete with finite support.
 """
 function _is_discrete_finite_distribution(dist)
-    if !(dist isa Distributions.DiscreteUnivariateDistribution)
-        return false
-    end
-
     # Whitelist of known finite discrete distributions
     return dist isa Union{
         Distributions.Bernoulli,
@@ -512,6 +508,7 @@ function _is_discrete_finite_distribution(dist)
         Distributions.DiscreteUniform,
         Distributions.BetaBinomial,
         Distributions.Hypergeometric,
+        Distributions.Multinomial,
     }
 end
 
@@ -526,18 +523,19 @@ _enumerate_discrete_values(dist::Distributions.DiscreteUnivariateDistribution) =
 function _enumerate_discrete_values(dist::Distributions.Multinomial)
     # As for any enumerated discrete distribution, large supports are slow:
     # n trials in K categories give binomial(n + K - 1, K - 1) count vectors.
-    n = Distributions.ntrials(dist)
-    counts = zeros(Int, length(dist))
+    n, k = Distributions.ntrials(dist), length(dist)
+    counts = zeros(Int, k)
     counts[1] = n
-    states = [copy(counts)]
-    while counts[end] != n
+    states = Vector{Vector{Int}}(undef, binomial(n + k - 1, k - 1))
+    states[1] = copy(counts)
+    for i in 2:length(states)
         # Advance the first occupied category; restart its remaining trials in category 1.
-        j = findfirst(!iszero, counts)
+        j = findfirst(!iszero, counts)::Int
         remaining = counts[j] - 1
         counts[j] = 0
         counts[1] = remaining
         counts[j + 1] += 1
-        push!(states, copy(counts))
+        states[i] = copy(counts)
     end
     return states
 end
@@ -561,12 +559,12 @@ function _classify_node_type(dist)
 end
 
 """
-    _compute_node_types(model::BUGSModel; marginalizing=false)
+    _compute_node_types(model::BUGSModel)
 
 Compute node type classification for all nodes in the model.
 Returns `:deterministic` for deterministic nodes and uses `_classify_node_type` for stochastic nodes.
 """
-function _compute_node_types(model::BUGSModel; marginalizing=false)
+function _compute_node_types(model::BUGSModel)
     gd = model.graph_evaluation_data
     n = length(gd.sorted_nodes)
     node_types = Vector{Symbol}(undef, n)
@@ -576,12 +574,7 @@ function _compute_node_types(model::BUGSModel; marginalizing=false)
             node_types[i] = :deterministic
         else
             dist = gd.node_function_vals[i](model.evaluation_env, gd.loop_vars_vals[i])
-            # Gibbs uses the scalar-only EnumeratedSampler; keep its classification.
-            node_types[i] = if marginalizing && dist isa Distributions.Multinomial
-                :discrete_finite
-            else
-                _classify_node_type(dist)
-            end
+            node_types[i] = _classify_node_type(dist)
         end
     end
 

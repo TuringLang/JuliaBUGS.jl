@@ -556,11 +556,11 @@ using StatsBase: mode
         using Distributions: Product, fill
 
         @testset "Multivariate discrete blocks reject continuous samplers" begin
-            model_def = @bugs begin
-                counts[1:3] ~ dmulti(p[1:3], 1)
-                y ~ dnorm(counts[1], 1)
+            @model function dm_block_model((; counts, y), alpha)
+                counts[1:3] ~ DirichletMultinomial(2, alpha)
+                y ~ Normal(counts[1], 1)
             end
-            model = compile(model_def, (; p=[0.2, 0.3, 0.5], y=0.0))
+            model = dm_block_model((; y=0.0), [1.0, 2.0, 3.0])
 
             @test_throws r"AdvancedHMC cannot update discrete Gibbs variables" Gibbs(
                 model, (NUTS(0.65), ADTypes.AutoForwardDiff())
@@ -568,6 +568,167 @@ using StatsBase: mode
             @test_throws r"SliceSampling cannot update discrete Gibbs variables" Gibbs(
                 model, SliceSampling.SliceSteppingOut(1.0)
             )
+        end
+
+        @testset "Multinomial blocks use EnumeratedSampler in Gibbs" begin
+            p = [0.2, 0.3, 0.5]
+            y = 1.75
+            model_def = @bugs begin
+                c[1:3] ~ dmulti(p[1:3], 2)
+                y ~ dnorm(2 * c[1] - c[2], 1)
+            end
+            model = compile(
+                model_def, (; p, y, c=Vector{Union{Missing,Int}}(missing, 3))
+            )
+            gibbs = Gibbs(model, (NUTS(0.65), ADTypes.AutoForwardDiff()))
+            @test only(values(gibbs.sampler_map)) isa JuliaBUGS.EnumeratedSampler
+
+            draws = AbstractMCMC.sample(
+                StableRNG(76), model, gibbs, 3000; discard_initial=100, progress=false
+            )
+            mass = Dict{NTuple{3,Int},Float64}()
+            for i in 1:3, j in 1:3
+                c = ntuple(k -> (i == k) + (j == k), 3)
+                mass[c] = get(mass, c, 0.0) + p[i] * p[j] * pdf(Normal(2c[1] - c[2], 1), y)
+            end
+            sampled = [Tuple(draw.params[@varname(c[1:3])]) for draw in draws]
+            @test all(c -> haskey(mass, c), sampled)
+            for (c, w) in mass
+                @test count(==(c), sampled) / length(sampled) ≈ w / sum(values(mass)) atol =
+                    0.03
+            end
+        end
+
+        @testset "Collapsed Gibbs with UseAutoMarginalization" begin
+            p = [0.2, 0.3, 0.5]
+            y = 1.75
+            def = @bugs begin
+                mu ~ dnorm(0, 1)
+                b ~ dnorm(0, 1)
+                c[1:3] ~ dmulti(p[1:3], 1)
+                y ~ dnorm(mu + b + c[1], 1)
+            end
+            data = (; p, y, c=Vector{Union{Missing,Int}}(missing, 3))
+            marg_model = JuliaBUGS.set_evaluation_mode(
+                JuliaBUGS.settrans(compile(def, data), true),
+                JuliaBUGS.UseAutoMarginalization(),
+            )
+
+            # Marginalized discrete latents are omitted from sampler_map.
+            @test_throws r"marginalized out under UseAutoMarginalization" Gibbs(
+                marg_model,
+                OrderedDict(
+                    @varname(mu) => (NUTS(0.8), ADTypes.AutoForwardDiff()),
+                    @varname(b) => SliceSampling.SliceSteppingOut(1.0),
+                    @varname(c) => JuliaBUGS.EnumeratedSampler(),
+                ),
+            )
+            @test_throws ArgumentError Gibbs(
+                marg_model, OrderedDict(@varname(mu) => SliceSampling.SliceSteppingOut(1.0))
+            )
+
+            # All-discrete marginalized models have no continuous parameters for Gibbs.
+            all_discrete_def = @bugs begin
+                c[1:3] ~ dmulti(p[1:3], 1)
+                y ~ dnorm(c[1], 1)
+            end
+            all_discrete_marg = JuliaBUGS.set_evaluation_mode(
+                JuliaBUGS.settrans(compile(all_discrete_def, (; p, y)), true),
+                JuliaBUGS.UseAutoMarginalization(),
+            )
+            @test_throws r"no continuous parameters" Gibbs(all_discrete_marg, RWMH(1))
+
+            # Single-sampler convenience constructor covers continuous parameters only.
+            single_gibbs = Gibbs(marg_model, SliceSampling.SliceSteppingOut(1.0))
+            @test Set(keys(single_gibbs.sampler_map)) ==
+                Set([[@varname(mu)], [@varname(b)]])
+
+            # Multi-block collapsed Gibbs: NUTS + SliceSampling over continuous blocks.
+            gibbs = Gibbs(
+                marg_model,
+                OrderedDict(
+                    @varname(mu) => (NUTS(0.8), ADTypes.AutoForwardDiff()),
+                    @varname(b) => SliceSampling.SliceSteppingOut(1.0),
+                ),
+            )
+
+            # Inspect conditioned submodels: each stays in UseAutoMarginalization mode.
+            logdensitymodel = AbstractMCMC.LogDensityModel(marg_model)
+            _, init_state = AbstractMCMC.step(StableRNG(85), logdensitymodel, gibbs)
+            for cm in values(init_state.cached_conditioned_models)
+                @test cm.evaluation_mode isa JuliaBUGS.UseAutoMarginalization
+                @test LogDensityProblems.dimension(cm) == 1
+            end
+
+            callback_views = AbstractMCMC.ParamsWithStats[]
+            function record_callback(
+                rng, sampled_model, sampler, transition, state, iteration; kwargs...
+            )
+                push!(
+                    callback_views,
+                    AbstractMCMC.ParamsWithStats(
+                        sampled_model, sampler, transition, state; params=true, stats=true
+                    ),
+                )
+            end
+
+            draws = AbstractMCMC.sample(
+                StableRNG(85),
+                marg_model,
+                gibbs,
+                1000;
+                discard_initial=200,
+                callback=record_callback,
+                progress=false,
+            )
+
+            # Analytic posterior: (mu + b) ~ N(0, √2), y | c ~ N(c[1], √3),
+            # E[mu | c, y] = E[b | c, y] = (y - c[1]) / 3, Var(mu | c, y) = 2/3.
+            weights = [p[i] * pdf(Normal(i == 1, sqrt(3)), y) for i in 1:3]
+            q = first(weights) / sum(weights)
+            mus = [draw.params[@varname(mu)] for draw in draws]
+            bs = [draw.params[@varname(b)] for draw in draws]
+            counts = [draw.params[@varname(c[1:3])] for draw in draws]
+            @test mean(mus) ≈ (y - q) / 3 atol = 0.13
+            @test mean(bs) ≈ (y - q) / 3 atol = 0.13
+            @test var(mus) ≈ 2 / 3 + q * (1 - q) / 9 atol = 0.15
+            @test all(c -> insupport(Multinomial(1, p), c), counts)
+            @test all(c -> eltype(c) == Int, counts)
+            @test mean(first, counts) ≈ q atol = 0.07
+
+            # Reported lp matches the marginalized log density of the continuous draw.
+            for draw in draws[1:5]
+                θ = [draw.params[@varname(mu)], draw.params[@varname(b)]]
+                @test draw.stats.lp ≈ LogDensityProblems.logdensity(marg_model, θ)
+            end
+
+            # Callbacks see only sampled (continuous) parameters and marginalized lp.
+            @test !isempty(callback_views)
+            cb = last(callback_views)
+            @test Set(keys(cb.params)) == Set([@varname(mu), @varname(b)])
+            @test cb.stats.lp ≈ LogDensityProblems.logdensity(
+                marg_model, [cb.params[@varname(mu)], cb.params[@varname(b)]]
+            )
+
+            # Chains and FlexiChains.VNChain recover the marginalized discrete latents.
+            chn = AbstractMCMC.sample(
+                StableRNG(86),
+                marg_model,
+                gibbs,
+                20;
+                chain_type=Chains,
+                progress=false,
+            )
+            @test Symbol("c[1:3][1]") in names(chn, :parameters)
+            vn_chn = AbstractMCMC.sample(
+                StableRNG(86),
+                marg_model,
+                gibbs,
+                20;
+                chain_type=FlexiChains.VNChain,
+                progress=false,
+            )
+            @test @varname(c[1:3]) in FlexiChains.parameters(vn_chn)
         end
 
         @testset "Gradient-based samplers with AD backends" begin

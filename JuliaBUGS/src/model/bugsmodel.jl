@@ -819,7 +819,7 @@ function set_evaluation_mode(model::BUGSModel, mode::EvaluationMode)
                 sorted_nodes = gd.sorted_nodes
 
                 # Compute node types and stochastic parents
-                node_types = JuliaBUGS.Model._compute_node_types(model; marginalizing=true)
+                node_types = JuliaBUGS.Model._compute_node_types(model)
                 stochastic_parents = JuliaBUGS.Model._get_stochastic_parents_indices(model)
 
                 # Compute marginalization order and minimal cache keys
