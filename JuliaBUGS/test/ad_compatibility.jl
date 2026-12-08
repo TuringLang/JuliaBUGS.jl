@@ -267,6 +267,7 @@ using Enzyme: Enzyme
                 partial, AutoMooncake(; config=nothing)
             )
             θ = JuliaBUGS.getparams(partial)
+            original_Y = copy(partial.evaluation_env.Y)
             for point in (θ, θ .+ 0.3)
                 logp, grad = LogDensityProblems.logdensity_and_gradient(grad_model, point)
                 ref_logp, ref_grad = LogDensityProblems.logdensity_and_gradient(
@@ -275,6 +276,8 @@ using Enzyme: Enzyme
                 @test logp ≈ ref_logp
                 @test grad ≈ ref_grad
             end
+            @test JuliaBUGS.getparams(partial) == θ
+            @test partial.evaluation_env.Y == original_Y
         end
     end
 

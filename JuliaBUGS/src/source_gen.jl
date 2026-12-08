@@ -743,41 +743,52 @@ end
 ## transform AST to log density computation code
 
 function _gen_log_density_computation_function_expr(model_def, evaluation_env)
+    indexed_writes = Set{Symbol}()
+    body = __gen_logp_density_function_body_exprs(model_def.args, indexed_writes)
     # Explicit property names survive hygienic local-variable renaming.
-    unpacking_exprs = [:($var = __evaluation_env__.$var) for var in keys(evaluation_env)]
+    unpacking_exprs = map(keys(evaluation_env)) do var
+        value = :(__evaluation_env__.$var)
+        # Indexed writes need a call-local buffer. Keep any observed or fixed elements
+        # of that array; arrays that are only read can stay shared with the model.
+        if var in indexed_writes
+            value = :($(GlobalRef(Base, :copy))($value))
+        end
+        return :($var = $value)
+    end
     return MacroTools.@q function (__evaluation_env__, __flattened_values__)
         $(unpacking_exprs...)
         __logp__ = 0.0
         __current_idx__ = 1
-        $(__gen_logp_density_function_body_exprs(model_def.args, evaluation_env)...)
+        $(body...)
 
         @assert __current_idx__ == length(__flattened_values__) + 1
         return __logp__
     end
 end
 
-function __gen_logp_density_function_body_exprs(stmts::Vector, evaluation_env, exprs=Expr[])
+function __gen_logp_density_function_body_exprs(stmts::Vector, indexed_writes)
+    exprs = Expr[]
     for stmt in stmts
         if Meta.isexpr(stmt, :(=))
-            push!(exprs, __gen_deterministic_exprs(stmt))
+            push!(exprs, __gen_assignment(stmt.args..., indexed_writes))
         elseif Meta.isexpr(stmt, :call)
             if stmt.args[1] == :~
-                push!(exprs, __gen_model_parameter_exprs(stmt).args...)
+                push!(exprs, __gen_model_parameter_exprs(stmt, indexed_writes).args...)
             else
                 push!(exprs, __gen_observe_exprs(stmt))
             end
         elseif Meta.isexpr(stmt, :for)
             new_body = __gen_logp_density_function_body_exprs(
-                stmt.args[2].args, evaluation_env
+                stmt.args[2].args, indexed_writes
             )
             new_for = Expr(:for, stmt.args[1], Expr(:block, new_body...))
             push!(exprs, new_for)
         elseif Meta.isexpr(stmt, :if)
-            new_if = _handle_if_expr(stmt, evaluation_env)
+            new_if = _handle_if_expr(stmt, indexed_writes)
             push!(exprs, new_if)
         elseif Meta.isexpr(stmt, :block)
             # Flatten nested blocks (e.g., grouped statements inside loop bodies)
-            new_inner = __gen_logp_density_function_body_exprs(stmt.args, evaluation_env)
+            new_inner = __gen_logp_density_function_body_exprs(stmt.args, indexed_writes)
             append!(exprs, new_inner)
         else
             error("Unsupported statement: $stmt")
@@ -786,24 +797,24 @@ function __gen_logp_density_function_body_exprs(stmts::Vector, evaluation_env, e
     return exprs
 end
 
-function _handle_if_expr(stmt, evaluation_env)
+function _handle_if_expr(stmt, indexed_writes)
     cond_expr = stmt.args[1]
     then_expr = stmt.args[2]
     elseif_or_else_expr = length(stmt.args) == 3 ? stmt.args[3] : nothing
 
-    new_then_body = __gen_logp_density_function_body_exprs(then_expr.args, evaluation_env)
+    new_then_body = __gen_logp_density_function_body_exprs(then_expr.args, indexed_writes)
     new_then_block = Expr(:block, new_then_body...)
-    new_else_block = _handle_else_expr(elseif_or_else_expr, evaluation_env)
+    new_else_block = _handle_else_expr(elseif_or_else_expr, indexed_writes)
     return Expr(:if, cond_expr, new_then_block, new_else_block)
 end
 
-function _handle_else_expr(expr, evaluation_env)
+function _handle_else_expr(expr, indexed_writes)
     if expr === nothing # no else clause 
         return nothing
     elseif Meta.isexpr(expr, :elseif)
-        return _handle_if_expr(expr, evaluation_env)
+        return _handle_if_expr(expr, indexed_writes)
     elseif Meta.isexpr(expr, :block) # else
-        new_else_body = __gen_logp_density_function_body_exprs(expr.args, evaluation_env)
+        new_else_body = __gen_logp_density_function_body_exprs(expr.args, indexed_writes)
         return Expr(:block, new_else_body...)
     else
         return expr
@@ -815,12 +826,19 @@ function __gen_observe_exprs(stmt)
     return MacroTools.@q __logp__ += logpdf($(rhs), $(lhs))
 end
 
-function __gen_deterministic_exprs(stmt)
-    return stmt
+function __gen_assignment(lhs, rhs, indexed_writes)
+    if Meta.isexpr(lhs, :ref)
+        array, indices... = lhs.args
+        push!(indexed_writes, array)
+        # Match graph mode: widen from the value actually assigned.
+        return :($array = $(GlobalRef(BangBang, :setindex!!))($array, $rhs, $(indices...)))
+    end
+    return :($lhs = $rhs)
 end
 
-function __gen_model_parameter_exprs(stmt)
+function __gen_model_parameter_exprs(stmt, indexed_writes)
     MacroTools.@capture(stmt, lhs_ ~ rhs_)
+    store = __gen_assignment(lhs, :__value__, indexed_writes)
     return MacroTools.@q begin
         __dist__ = $rhs
         __b__ = Bijectors.bijector(__dist__)
@@ -844,7 +862,7 @@ function __gen_model_parameter_exprs(stmt)
         )
         __logprior__ = Distributions.logpdf(__dist__, __value__) + __logjac__
         __logp__ = __logp__ + __logprior__
-        $lhs = __value__
+        $store
     end
 end
 

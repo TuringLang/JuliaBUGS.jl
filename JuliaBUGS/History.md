@@ -5,6 +5,7 @@
 ### Bug Fixes
 
 - Auto-marginalization falls back to `UseGraph()` for multivariate discrete latents such as multinomial counts. Gibbs rejects these variables in blocks that require continuous samplers (#574).
+- Generated log density no longer changes stored model values or shares its work arrays across calls. Indexed writes preserve floating-point, dual, and `BigFloat` values (#560).
 
 ## 0.18.1
 
