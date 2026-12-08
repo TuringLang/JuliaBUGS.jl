@@ -108,6 +108,10 @@ using potentially different sampling algorithms. It automatically handles variab
 expansion for array parameters and ensures gradient-based samplers have explicit
 AD backends. A block consisting only of finite discrete variables is always updated
 exactly with `EnumeratedSampler`, irrespective of the sampler supplied for that block.
+When `model` is in `UseAutoMarginalization` mode, `Gibbs` runs collapsed Gibbs over only
+the continuous parameters (keeping marginalized discrete latents summed out inside each
+block's conditional); marginalized discrete variables must be omitted from `sampler_map`
+and are recovered during chain reconstruction.
 
 # Arguments
 - `model`: The BUGSModel to sample from
@@ -152,8 +156,16 @@ gibbs = Gibbs(model, sampler_map)
 - `ArgumentError`: If sampler map doesn't cover all model parameters exactly once
 """
 function Gibbs(model::BUGSModel, sampler_map::OrderedDict)
+    target_parameters = Model.sampled_parameters(model)
+    if model.evaluation_mode isa UseAutoMarginalization && isempty(target_parameters)
+        throw(
+            ArgumentError(
+                "Model has no continuous parameters to sample with Gibbs under " *
+                "UseAutoMarginalization; all parameters are marginalized out.",
+            ),
+        )
+    end
     verify_sampler_map(model, sampler_map)
-    model_parameters = model.graph_evaluation_data.model_parameters
     node_types = Dict(
         zip(model.graph_evaluation_data.sorted_nodes, Model._compute_node_types(model))
     )
@@ -161,7 +173,7 @@ function Gibbs(model::BUGSModel, sampler_map::OrderedDict)
     for (variable_group, sampler) in sampler_map
         variable_group_vec =
             (variable_group isa VarName) ? [variable_group] : variable_group
-        expanded_vars = expand_variables(variable_group_vec, model_parameters)
+        expanded_vars = expand_variables(variable_group_vec, target_parameters)
         component_node_types = map(variable -> node_types[variable], expanded_vars)
         selected_sampler = _select_gibbs_component_sampler(component_node_types, sampler)
         validate_gibbs_component(
@@ -212,7 +224,7 @@ function Gibbs(
     },
 )
     sampler_map = OrderedDict([
-        variable => sampler for variable in model.graph_evaluation_data.model_parameters
+        variable => sampler for variable in Model.sampled_parameters(model)
     ])
     return Gibbs(model, sampler_map)
 end
@@ -374,16 +386,17 @@ function verify_sampler_map(model::BUGSModel, sampler_map::OrderedDict)
         append!(all_variables_in_keys, variable_group_vec)
     end
 
-    # Get model parameters
-    model_parameters = model.graph_evaluation_data.model_parameters
+    # Get parameters moved by Gibbs (continuous only under UseAutoMarginalization)
+    target_parameters = Model.sampled_parameters(model)
+    all_model_parameters = model.graph_evaluation_data.model_parameters
 
-    # Track which model parameters are covered
+    # Track which target parameters are covered
     covered_parameters = Set{VarName}()
 
-    # For each variable in sampler map, find which model parameters it covers
+    # For each variable in sampler map, find which target parameters it covers
     for var in all_variables_in_keys
-        # Check if this variable exists in model parameters directly
-        if var in model_parameters
+        # Check if this variable exists in target parameters directly
+        if var in target_parameters
             if var in covered_parameters
                 throw(
                     ArgumentError(
@@ -394,8 +407,20 @@ function verify_sampler_map(model::BUGSModel, sampler_map::OrderedDict)
             push!(covered_parameters, var)
         else
             # Check for subsuming behavior
-            subsumed = filter(p -> AbstractPPL.subsumes(var, p), model_parameters)
+            subsumed = filter(p -> AbstractPPL.subsumes(var, p), target_parameters)
             if isempty(subsumed)
+                if model.evaluation_mode isa UseAutoMarginalization && (
+                    var in all_model_parameters ||
+                    any(p -> AbstractPPL.subsumes(var, p), all_model_parameters)
+                )
+                    throw(
+                        ArgumentError(
+                            "Variable $var is marginalized out under " *
+                            "UseAutoMarginalization and should not be included in " *
+                            "the Gibbs sampler map.",
+                        ),
+                    )
+                end
                 throw(ArgumentError("Sampler map contains variable not in the model: $var"))
             end
             # Add all subsumed parameters
@@ -413,7 +438,7 @@ function verify_sampler_map(model::BUGSModel, sampler_map::OrderedDict)
     end
 
     # Check for missing variables
-    missing_variables = setdiff(Set(model_parameters), covered_parameters)
+    missing_variables = setdiff(Set(target_parameters), covered_parameters)
     if !isempty(missing_variables)
         throw(
             ArgumentError(
@@ -447,12 +472,23 @@ function AbstractMCMC.step(
     verify_sampler_map(model, sampler.sampler_map)
 
     cached_conditioned_models = OrderedDict()
-    model_parameters = model.graph_evaluation_data.model_parameters
+    target_parameters = Model.sampled_parameters(model)
 
     for variables_to_update in keys(sampler.sampler_map)
-        variables_to_condition_on = setdiff(model_parameters, variables_to_update)
+        variables_to_condition_on = setdiff(target_parameters, variables_to_update)
         conditioned_model = AbstractPPL.condition(model, variables_to_condition_on)
-        if sampler.sampler_map[variables_to_update] isa EnumeratedSampler
+        if model.evaluation_mode isa UseAutoMarginalization
+            # Collapsed Gibbs: keep marginalized discrete latents summed out inside each
+            # continuous block's conditioned submodel.
+            conditioned_model = settrans(conditioned_model, true)
+            conditioned_model = set_evaluation_mode(
+                conditioned_model, UseAutoMarginalization()
+            )
+            conditioned_model.evaluation_mode isa UseAutoMarginalization || error(
+                "Could not enable UseAutoMarginalization for Gibbs block " *
+                "$(variables_to_update).",
+            )
+        elseif sampler.sampler_map[variables_to_update] isa EnumeratedSampler
             # Marginalization requires transformed mode; exact blocks are entirely discrete.
             conditioned_model = settrans(conditioned_model, true)
             conditioned_model = set_evaluation_mode(

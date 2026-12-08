@@ -500,10 +500,6 @@ end
 Check if a distribution is discrete with finite support.
 """
 function _is_discrete_finite_distribution(dist)
-    if !(dist isa Distributions.DiscreteUnivariateDistribution)
-        return false
-    end
-
     # Whitelist of known finite discrete distributions
     return dist isa Union{
         Distributions.Bernoulli,
@@ -512,17 +508,37 @@ function _is_discrete_finite_distribution(dist)
         Distributions.DiscreteUniform,
         Distributions.BetaBinomial,
         Distributions.Hypergeometric,
+        Distributions.Multinomial,
     }
 end
 
 """
     _enumerate_discrete_values(dist)
 
-Return the finite support for a discrete univariate distribution.
-Relies on Distributions.support to provide an iterable, finite range.
+Return the possible values of an enumerable discrete distribution.
 """
 _enumerate_discrete_values(dist::Distributions.DiscreteUnivariateDistribution) =
     Distributions.support(dist)
+
+function _enumerate_discrete_values(dist::Distributions.Multinomial)
+    # As for any enumerated discrete distribution, large supports are slow:
+    # n trials in K categories give binomial(n + K - 1, K - 1) count vectors.
+    n, k = Distributions.ntrials(dist), length(dist)
+    counts = zeros(Int, k)
+    counts[1] = n
+    states = Vector{Vector{Int}}(undef, binomial(n + k - 1, k - 1))
+    states[1] = copy(counts)
+    for i in 2:length(states)
+        # Advance the first occupied category; restart its remaining trials in category 1.
+        j = findfirst(!iszero, counts)::Int
+        remaining = counts[j] - 1
+        counts[j] = 0
+        counts[1] = remaining
+        counts[j + 1] += 1
+        states[i] = copy(counts)
+    end
+    return states
+end
 
 """
     _classify_node_type(dist)

@@ -592,25 +592,140 @@ using JuliaBUGS.Model:
     @testset "Edge cases" begin
         @testset "Multivariate discrete variables" begin
             multinomial_def = @bugs begin
-                mu ~ Normal(0, 1)
-                counts[1:3] ~ dmulti(p[1:3], 1)
-                y ~ Normal(mu + counts[1], 1)
+                mu ~ dnorm(0, 1)
+                c[1:3] ~ dmulti(p[1:3], 1)
+                y ~ dnorm(mu + c[1], 1)
             end
             p = [0.2, 0.3, 0.5]
+            y = 1.75
 
-            latent = settrans(compile(multinomial_def, (; p, y=0.0)), true)
-            fallback = @test_logs(
+            latent = set_evaluation_mode(
+                settrans(compile(multinomial_def, (; p, y)), true), UseAutoMarginalization()
+            )
+            @test latent.evaluation_mode isa UseAutoMarginalization
+            @test LogDensityProblems.dimension(latent) == 1
+            for mu in (-1.0, 0.25, 2.0)
+                likelihood =
+                    p[1] * pdf(Normal(mu + 1, 1), y) + (1 - p[1]) * pdf(Normal(mu, 1), y)
+                @test LogDensityProblems.logdensity(latent, [mu]) ≈
+                    logpdf(Normal(), mu) + log(likelihood)
+            end
+
+            # Count ordered pairs of categorical draws: distinct categories contribute twice.
+            two_trials = @bugs begin
+                c[1:3] ~ dmulti(p[1:3], 2)
+                y ~ dnorm(2 * c[1] - c[2], 1)
+            end
+            model = set_evaluation_mode(
+                settrans(compile(two_trials, (; p, y)), true), UseAutoMarginalization()
+            )
+            mass = Dict{NTuple{3,Int},Float64}()
+            for i in 1:3, j in 1:3
+                c = ntuple(k -> (i == k) + (j == k), 3)
+                mass[c] = get(mass, c, 0.0) + p[i] * p[j] * pdf(Normal(2c[1] - c[2], 1), y)
+            end
+            @test LogDensityProblems.logdensity(model, Float64[]) ≈ log(sum(values(mass)))
+            rng = StableRNG(74)
+            draws = [
+                Tuple(forward_sample_generated_quantities!!(rng, model).c) for _ in 1:3000
+            ]
+            @test all(c -> haskey(mass, c), draws)
+            for (c, w) in mass
+                @test count(==(c), draws) / length(draws) ≈ w / sum(values(mass)) atol =
+                    0.03
+            end
+
+            @model function two_category_counts((; c, y), n, probs)
+                c[1:2] ~ Multinomial(n, probs)
+                y ~ Normal(c[1], 1)
+            end
+            n, obs = 300, 123.25
+            latent = set_evaluation_mode(
+                two_category_counts((; y=obs), n, [0.4, 0.6]), UseAutoMarginalization()
+            )
+            @test latent.evaluation_mode isa UseAutoMarginalization
+            bin = Binomial(n, 0.4)
+            @test LogDensityProblems.logdensity(latent, Float64[]) ≈
+                log(sum(pdf(bin, i) * pdf(Normal(i, 1), obs) for i in 0:n))
+            observed = set_evaluation_mode(
+                two_category_counts((; c=[118, n - 118], y=obs), n, [0.4, 0.6]),
+                UseAutoMarginalization(),
+            )
+            @test observed.evaluation_mode isa UseAutoMarginalization
+            @test LogDensityProblems.logdensity(observed, Float64[]) ≈
+                logpdf(bin, 118) + logpdf(Normal(118, 1), obs)
+
+            # Degenerate supports: n = 0 trials and K = 1 category.
+            @test JuliaBUGS.Model._enumerate_discrete_values(Multinomial(0, [0.3, 0.7])) ==
+                [[0, 0]]
+            @test JuliaBUGS.Model._enumerate_discrete_values(Multinomial(3, [1.0])) == [[3]]
+
+            # Coupled multinomial chain exercises frontier cache hits with vector keys.
+            chain_def = @bugs begin
+                c[1, 1:2] ~ dmulti(p0[1:2], 1)
+                p1[1] = 0.7 * c[1, 1] + 0.2 * c[1, 2]
+                p1[2] = 1 - p1[1]
+                c[2, 1:2] ~ dmulti(p1[1:2], 1)
+                y[1] ~ dnorm(c[1, 1], 1)
+                y[2] ~ dnorm(c[2, 1], 1)
+            end
+            p0, cy = [0.4, 0.6], [0.8, 0.1]
+            chain_model = set_evaluation_mode(
+                settrans(compile(chain_def, (; p0, y=cy)), true), UseAutoMarginalization()
+            )
+            trans = [0.7 0.3; 0.2 0.8]
+            chain_total = sum(
+                p0[i] *
+                pdf(Normal(i == 1, 1), cy[1]) *
+                trans[i, j] *
+                pdf(Normal(j == 1, 1), cy[2]) for i in 1:2, j in 1:2
+            )
+            @test LogDensityProblems.logdensity(chain_model, Float64[]) ≈ log(chain_total)
+
+            # Learned probabilities: AD differentiates through logpdf(::Multinomial, val).
+            dirichlet_multi_def = @bugs begin
+                w[1:3] ~ ddirich(alpha[1:3])
+                c[1:3] ~ dmulti(w[1:3], 2)
+                y ~ dnorm(c[1] - c[2], 1)
+            end
+            dm_model = set_evaluation_mode(
+                settrans(compile(dirichlet_multi_def, (; alpha=ones(3), y=1.2)), true),
+                UseAutoMarginalization(),
+            )
+            x = [0.3, -0.4]
+            lp, grad = LogDensityProblems.logdensity_and_gradient(
+                JuliaBUGS.BUGSModelWithGradient(dm_model, AutoForwardDiff()), x
+            )
+            @test isfinite(lp)
+            for j in eachindex(x)
+                δ = zeros(length(x))
+                δ[j] = 1e-6
+                fd =
+                    (
+                        LogDensityProblems.logdensity(dm_model, x + δ) -
+                        LogDensityProblems.logdensity(dm_model, x - δ)
+                    ) / 2e-6
+                @test grad[j] ≈ fd atol = 1e-5
+            end
+
+            # Other multivariate discrete latents still warn and fall back to UseGraph.
+            @model function dirichlet_multinomial_model((; c, y), alpha)
+                c[1:3] ~ DirichletMultinomial(2, alpha)
+                y ~ Normal(c[1], 1)
+            end
+            dm_fallback = @test_logs(
                 (:warn, r"falling back to UseGraph mode"),
-                set_evaluation_mode(latent, UseAutoMarginalization())
+                set_evaluation_mode(
+                    dirichlet_multinomial_model((; y=0.5), [1.0, 2.0, 3.0]),
+                    UseAutoMarginalization(),
+                ),
             )
-            @test fallback.evaluation_mode isa UseGraph
-
-            observed = settrans(
-                compile(multinomial_def, (; p, counts=[0, 1, 0], y=0.0)), true
+            @test dm_fallback.evaluation_mode isa UseGraph
+            dm_observed = set_evaluation_mode(
+                dirichlet_multinomial_model((; c=[1, 0, 1], y=0.5), [1.0, 2.0, 3.0]),
+                UseAutoMarginalization(),
             )
-            marginalized = set_evaluation_mode(observed, UseAutoMarginalization())
-            @test marginalized.evaluation_mode isa UseAutoMarginalization
-            @test LogDensityProblems.dimension(marginalized) == 1
+            @test dm_observed.evaluation_mode isa UseAutoMarginalization
         end
 
         @testset "Model with no discrete finite variables" begin
