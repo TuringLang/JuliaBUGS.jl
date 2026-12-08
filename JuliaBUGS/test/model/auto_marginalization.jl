@@ -635,23 +635,23 @@ using JuliaBUGS.Model:
                     0.03
             end
 
-            @model function capped_counts((; c, y), n, probs)
+            @model function two_category_counts((; c, y), n, probs)
                 c[1:2] ~ Multinomial(n, probs)
                 y ~ Normal(c[1], 1)
             end
-            marginalize(n, data) = set_evaluation_mode(
-                settrans(capped_counts(data, n, [0.4, 0.6]), true),
-                UseAutoMarginalization(),
+            n, obs = 300, 123.25
+            marginalize(data) = set_evaluation_mode(
+                two_category_counts(data, n, [0.4, 0.6]), UseAutoMarginalization()
             )
-            @test marginalize(255, (; y)).evaluation_mode isa UseAutoMarginalization
-            fallback = @test_logs (:warn, r"falling back to UseGraph mode") marginalize(
-                256, (; y)
-            )
-            @test fallback.evaluation_mode isa UseGraph
-            observed = marginalize(256, (; c=[8, 248], y))
+            latent = marginalize((; y=obs))
+            @test latent.evaluation_mode isa UseAutoMarginalization
+            bin = Binomial(n, 0.4)
+            @test LogDensityProblems.logdensity(latent, Float64[]) ≈
+                log(sum(pdf(bin, i) * pdf(Normal(i, 1), obs) for i in 0:n))
+            observed = marginalize((; c=[118, n - 118], y=obs))
             @test observed.evaluation_mode isa UseAutoMarginalization
             @test LogDensityProblems.logdensity(observed, Float64[]) ≈
-                logpdf(Binomial(256, 0.4), 8) + logpdf(Normal(8, 1), y)
+                logpdf(bin, 118) + logpdf(Normal(118, 1), obs)
         end
 
         @testset "Model with no discrete finite variables" begin

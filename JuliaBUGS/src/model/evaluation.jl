@@ -523,38 +523,21 @@ Return the possible values of an enumerable discrete distribution.
 _enumerate_discrete_values(dist::Distributions.DiscreteUnivariateDistribution) =
     Distributions.support(dist)
 
-const _MAX_MULTINOMIAL_STATES = 256
-
-function _multinomial_support_size(dist::Distributions.Multinomial)
-    n, k = Distributions.ntrials(dist), length(dist)
-    # binomial(n + k - 1, k - 1), stopping before the coefficient can overflow.
-    r, s = minmax(n, k - 1)
-    size = 1
-    for i in 1:r
-        size = div(size * (widen(s) + i), i)
-        size <= _MAX_MULTINOMIAL_STATES || throw(
-            ArgumentError(
-                "Multinomial with $n trials and $k categories exceeds the $_MAX_MULTINOMIAL_STATES-state marginalization limit.",
-            ),
-        )
-    end
-    return Int(size)
-end
-
 function _enumerate_discrete_values(dist::Distributions.Multinomial)
-    states = Vector{Vector{Int}}(undef, _multinomial_support_size(dist))
+    # As for any enumerated discrete distribution, large supports are slow:
+    # n trials in K categories give binomial(n + K - 1, K - 1) count vectors.
+    n = Distributions.ntrials(dist)
     counts = zeros(Int, length(dist))
-    counts[1] = Distributions.ntrials(dist)
-    states[1] = counts
-    for i in 2:length(states)
+    counts[1] = n
+    states = [copy(counts)]
+    while counts[end] != n
         # Advance the first occupied category; restart its remaining trials in category 1.
-        counts = copy(counts)
         j = findfirst(!iszero, counts)
         remaining = counts[j] - 1
         counts[j] = 0
         counts[1] = remaining
         counts[j + 1] += 1
-        states[i] = counts
+        push!(states, copy(counts))
     end
     return states
 end
@@ -593,16 +576,12 @@ function _compute_node_types(model::BUGSModel; marginalizing=false)
             node_types[i] = :deterministic
         else
             dist = gd.node_function_vals[i](model.evaluation_env, gd.loop_vars_vals[i])
-            node_types[i] =
-                if marginalizing &&
-                    gd.variable_types[i] == ModelParameter &&
-                    dist isa Distributions.Multinomial
-                    # Gibbs uses the scalar-only EnumeratedSampler; keep its classification.
-                    _multinomial_support_size(dist)
-                    :discrete_finite
-                else
-                    _classify_node_type(dist)
-                end
+            # Gibbs uses the scalar-only EnumeratedSampler; keep its classification.
+            node_types[i] = if marginalizing && dist isa Distributions.Multinomial
+                :discrete_finite
+            else
+                _classify_node_type(dist)
+            end
         end
     end
 

@@ -423,9 +423,8 @@ Enable auto-marginalization on a compiled model:
 Requires transformed space. Marginalization supports finite univariate discrete latents such as
 Categorical and Bernoulli. For `dmulti(p, n)` with fixed `n` trials and `K` categories,
 it sums over the `binomial(n + K - 1, K - 1)` possible count vectors (the `K` one-hot
-vectors when `n = 1`). If a latent multinomial has more than 256 possible vectors when
-the mode is selected, JuliaBUGS warns and falls back to `UseGraph()`. This limit is per
-latent, not a bound on total work. Observed counts are scored directly, without enumeration.
+vectors when `n = 1`). As with any enumerated discrete distribution, a large support can
+make marginalization slow. Observed counts are scored directly, without enumeration.
 Other multivariate discrete latents still cause a warning and fallback.
 
 Reconstructed counts use the model array's element type. To get integer vectors for an
