@@ -422,14 +422,37 @@ function _backward_sample_recursive!!(
     var_lengths::Dict{<:VarName,Int},
     minimal_keys::Dict{Int,Vector{Int}},
 )
-    isempty(remaining_indices) && return env
+    for (pos, current_idx) in enumerate(remaining_indices)
+        env = _backward_sample_node!!(
+            rng,
+            model,
+            env,
+            current_idx,
+            @view(remaining_indices[(pos + 1):end]),
+            param_values,
+            param_offsets,
+            var_lengths,
+            minimal_keys,
+        )
+    end
+    return env
+end
 
+function _backward_sample_node!!(
+    rng::Random.AbstractRNG,
+    model::BUGSModel,
+    env::NamedTuple,
+    current_idx::Int,
+    rest_indices::AbstractVector{Int},
+    param_values::AbstractVector,
+    param_offsets::Dict{<:VarName,Int},
+    var_lengths::Dict{<:VarName,Int},
+    minimal_keys::Dict{Int,Vector{Int}},
+)
     gd = model.graph_evaluation_data
     mc = model.marginalization_cache
 
-    current_idx = remaining_indices[1]
     current_vn = gd.sorted_nodes[current_idx]
-    rest_indices = @view(remaining_indices[2:end])
     node_function = gd.node_function_vals[current_idx]
     loop_vars = gd.loop_vars_vals[current_idx]
 
@@ -477,17 +500,7 @@ function _backward_sample_recursive!!(
         )
         env = BangBang.setindex!!(env, value, current_vn)
     end
-
-    return _backward_sample_recursive!!(
-        rng,
-        model,
-        env,
-        rest_indices,
-        param_values,
-        param_offsets,
-        var_lengths,
-        minimal_keys,
-    )
+    return env
 end
 
 # ======================
@@ -746,10 +759,14 @@ end
     _marginalize_recursive(model, env, remaining_indices, parameter_values,
                            param_offsets, var_lengths, memo, minimal_keys)
 
-Recursively compute log probability by marginalizing over discrete finite variables.
+Compute log probability by marginalizing over discrete finite variables.
 
 Returns `(log_prior, log_lik)` where the total log joint is `log_prior + log_lik`.
 This separation allows for likelihood tempering.
+
+Nodes are walked in a loop, and only a discrete finite node recurses, once for each of its
+values, so the stack grows with the discrete latents on the path rather than with every
+node of the model.
 """
 function _marginalize_recursive(
     model::BUGSModel,
@@ -761,32 +778,38 @@ function _marginalize_recursive(
     memo::Dict{Tuple{Int,Tuple},Tuple{T,T}},
     minimal_keys::Dict{Int,Vector{Int}},
 ) where {T}
-    # Base case - use zero(T) for AD compatibility
-    isempty(remaining_indices) && return (zero(T), zero(T))
-
     gd = model.graph_evaluation_data
     mc = model.marginalization_cache
 
-    current_idx = remaining_indices[1]
-    current_vn = gd.sorted_nodes[current_idx]
+    # Each walked node's memo key, and the term it adds: none (0), to the log prior (1) or
+    # to the log likelihood (2). Their results are known once the rest of the walk is, and
+    # are stored at the end.
+    keys = Tuple{Int,Tuple}[]
+    kinds = Int8[]
+    terms = T[]
+    rest = (zero(T), zero(T))
 
-    # Memo key: (node index, frontier values)
-    # Frontier indices are deterministic given current_idx, so only values needed
-    frontier_indices = get(minimal_keys, current_idx, Int[])
-    frontier_values = if isempty(frontier_indices)
-        ()
-    else
-        Tuple(AbstractPPL.getvalue(env, gd.sorted_nodes[idx]) for idx in frontier_indices)
-    end
-    memo_key = (current_idx, frontier_values)
+    for (pos, current_idx) in enumerate(remaining_indices)
+        current_vn = gd.sorted_nodes[current_idx]
 
-    haskey(memo, memo_key) && return memo[memo_key]
+        # Memo key: (node index, frontier values)
+        # Frontier indices are deterministic given current_idx, so only values needed
+        frontier_indices = get(minimal_keys, current_idx, Int[])
+        frontier_values = if isempty(frontier_indices)
+            ()
+        else
+            Tuple(AbstractPPL.getvalue(env, gd.sorted_nodes[idx]) for idx in frontier_indices)
+        end
+        memo_key = (current_idx, frontier_values)
 
-    node_function = gd.node_function_vals[current_idx]
-    loop_vars = gd.loop_vars_vals[current_idx]
-    rest_indices = @view(remaining_indices[2:end])
+        if haskey(memo, memo_key)
+            rest = memo[memo_key]
+            break
+        end
 
-    result =
+        node_function = gd.node_function_vals[current_idx]
+        loop_vars = gd.loop_vars_vals[current_idx]
+
         if gd.variable_types[current_idx] == GeneratedQuantity ||
             gd.variable_types[current_idx] == FixedParameter
             # Generated quantities are outside the target closure, so the generated-quantity
@@ -794,31 +817,17 @@ function _marginalize_recursive(
             # Skip it entirely: don't read the parameter vector (it has no slot there) and don't
             # marginalize it. Fixed parameters keep their value in `env`; generated quantities
             # are recovered later by forward sampling.
-            _marginalize_recursive(
-                model,
-                env,
-                rest_indices,
-                parameter_values,
-                param_offsets,
-                var_lengths,
-                memo,
-                minimal_keys,
-            )
+            push!(keys, memo_key)
+            push!(kinds, 0)
+            push!(terms, zero(T))
 
         elseif !gd.is_stochastic_vals[current_idx]
             # Deterministic node: compute value and continue
             value = node_function(env, loop_vars)
-            new_env = BangBang.setindex!!(env, value, current_vn)
-            _marginalize_recursive(
-                model,
-                new_env,
-                rest_indices,
-                parameter_values,
-                param_offsets,
-                var_lengths,
-                memo,
-                minimal_keys,
-            )
+            env = BangBang.setindex!!(env, value, current_vn)
+            push!(keys, memo_key)
+            push!(kinds, 0)
+            push!(terms, zero(T))
 
         elseif gd.is_observed_vals[current_idx]
             # Observed stochastic node: add to likelihood
@@ -826,23 +835,15 @@ function _marginalize_recursive(
             obs_value = AbstractPPL.getvalue(env, current_vn)
             obs_logp = logpdf(dist, obs_value)
             obs_logp = isnan(obs_logp) ? -Inf : obs_logp
-
-            rest_prior, rest_lik = _marginalize_recursive(
-                model,
-                env,
-                rest_indices,
-                parameter_values,
-                param_offsets,
-                var_lengths,
-                memo,
-                minimal_keys,
-            )
-            (rest_prior, obs_logp + rest_lik)
+            push!(keys, memo_key)
+            push!(kinds, 2)
+            push!(terms, obs_logp)
 
         elseif mc.node_types[current_idx] == :discrete_finite
             # Discrete finite unobserved: marginalize by enumerating all values
             dist = node_function(env, loop_vars)
             possible_values = _enumerate_discrete_values(dist)
+            rest_indices = @view(remaining_indices[(pos + 1):end])
 
             # Lazy allocation for type stability with AD
             log_priors = nothing
@@ -883,7 +884,9 @@ function _marginalize_recursive(
             # log_lik = log P(data | params) = log_joint - log_prior
             log_lik_marg =
                 isfinite(log_prior_marg) ? log_joint_marg - log_prior_marg : log_joint_marg
-            (log_prior_marg, log_lik_marg)
+            rest = convert(Tuple{T,T}, (log_prior_marg, log_lik_marg))
+            memo[memo_key] = rest
+            break
 
         else
             # Continuous or discrete-infinite unobserved: read from parameter vector
@@ -898,26 +901,25 @@ function _marginalize_recursive(
             reconstructed = reconstruct(b_inv, dist, param_slice)
             value, logjac = Bijectors.with_logabsdet_jacobian(b_inv, reconstructed)
 
-            new_env = BangBang.setindex!!(env, value, current_vn)
+            env = BangBang.setindex!!(env, value, current_vn)
 
             dist_logp = logpdf(dist, value)
             dist_logp = isnan(dist_logp) ? -Inf : dist_logp + logjac
-
-            rest_prior, rest_lik = _marginalize_recursive(
-                model,
-                new_env,
-                rest_indices,
-                parameter_values,
-                param_offsets,
-                var_lengths,
-                memo,
-                minimal_keys,
-            )
-            (dist_logp + rest_prior, rest_lik)
+            push!(keys, memo_key)
+            push!(kinds, 1)
+            push!(terms, dist_logp)
         end
+    end
 
-    memo[memo_key] = result
-    return result
+    for j in length(keys):-1:1
+        if kinds[j] == 1
+            rest = (terms[j] + rest[1], rest[2])
+        elseif kinds[j] == 2
+            rest = (rest[1], terms[j] + rest[2])
+        end
+        memo[keys[j]] = rest
+    end
+    return rest
 end
 
 """
