@@ -94,3 +94,39 @@ using JuliaBUGS.Model:
     @test isapprox(mu1_hat, true_mu[1]; atol=0.20)
     @test isapprox(mu2_hat, true_mu[2]; atol=0.20)
 end
+
+@testset "NUTS with marginalized multinomial counts" begin
+    def = @bugs begin
+        mu ~ dnorm(0, 1)
+        c[1:3] ~ dmulti(p[1:3], 1)
+        y ~ dnorm(mu + c[1], 1)
+    end
+    p = [0.2, 0.3, 0.5]
+    y = 1.75
+    data = (; p, y, c=Vector{Union{Missing,Int}}(missing, 3))
+    model = set_evaluation_mode(
+        settrans(compile(def, data), true), UseAutoMarginalization()
+    )
+    @test JuliaBUGS.Model.sampled_parameters(model) == [@varname(mu)]
+    draws = AbstractMCMC.sample(
+        StableRNG(84),
+        model,
+        NUTS(0.8),
+        1000;
+        adtype=AutoForwardDiff(),
+        initial_params=[-3.0],
+        n_adapts=300,
+        discard_initial=300,
+        progress=false,
+    )
+    # Conditional on c[1], mu | y is Normal((y - c[1])/2, 1/√2).
+    weights = [p[i] * pdf(Normal(i == 1, sqrt(2)), y) for i in 1:3]
+    q = first(weights) / sum(weights)
+    mus = [draw.params[@varname(mu)] for draw in draws]
+    @test mean(mus) ≈ (y - q) / 2 atol = 0.13
+    @test var(mus) ≈ 0.5 + q * (1 - q) / 4 atol = 0.13
+    counts = [draw.params[@varname(c[1:3])] for draw in draws]
+    @test all(c -> insupport(Multinomial(1, p), c), counts)
+    @test all(c -> eltype(c) == Int, counts)
+    @test mean(first, counts) ≈ q atol = 0.07
+end

@@ -1,10 +1,16 @@
 # JuliaBUGS Changelog
 
-## 0.18.2
+## 0.18.4
 
 ### Bug Fixes
 
 - `step(x)` returned 0 at `x = 0`, where BUGS returns 1, so a count tested with `step(n - 1)` missed every `n = 1`.
+
+## 0.18.2
+
+### Bug Fixes
+
+- Auto-marginalization falls back to `UseGraph()` for multivariate discrete latents such as multinomial counts. Gibbs rejects these variables in blocks that require continuous samplers (#574).
 
 ## 0.18.1
 

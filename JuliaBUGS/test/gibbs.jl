@@ -555,6 +555,117 @@ using StatsBase: mode
         using AdvancedMH: RWMH, StaticMH
         using Distributions: Product, fill
 
+        @testset "Multivariate discrete blocks reject continuous samplers" begin
+            @model function dm_block_model((; counts, y), alpha)
+                counts[1:3] ~ DirichletMultinomial(2, alpha)
+                y ~ Normal(counts[1], 1)
+            end
+            model = dm_block_model((; y=0.0), [1.0, 2.0, 3.0])
+
+            @test_throws r"AdvancedHMC cannot update discrete Gibbs variables" Gibbs(
+                model, (NUTS(0.65), ADTypes.AutoForwardDiff())
+            )
+            @test_throws r"SliceSampling cannot update discrete Gibbs variables" Gibbs(
+                model, SliceSampling.SliceSteppingOut(1.0)
+            )
+        end
+
+        @testset "Multinomial blocks use EnumeratedSampler in Gibbs" begin
+            p, y = [0.2, 0.3, 0.5], 1.75
+            model_def = @bugs begin
+                c[1:3] ~ dmulti(p[1:3], 2)
+                y ~ dnorm(2 * c[1] - c[2], 1)
+            end
+            model = compile(model_def, (; p, y, c=Vector{Union{Missing,Int}}(missing, 3)))
+            gibbs = Gibbs(model, (NUTS(0.65), ADTypes.AutoForwardDiff()))
+            @test only(values(gibbs.sampler_map)) isa JuliaBUGS.EnumeratedSampler
+
+            draws = AbstractMCMC.sample(
+                StableRNG(76), model, gibbs, 2000; discard_initial=100, progress=false
+            )
+            mass = Dict{NTuple{3,Int},Float64}()
+            for i in 1:3, j in 1:3
+                c = ntuple(k -> (i == k) + (j == k), 3)
+                mass[c] = get(mass, c, 0.0) + p[i] * p[j] * pdf(Normal(2c[1] - c[2], 1), y)
+            end
+            sampled = [Tuple(draw.params[@varname(c[1:3])]) for draw in draws]
+            for (c, w) in mass
+                @test count(==(c), sampled) / length(sampled) ≈ w / sum(values(mass)) atol =
+                    0.04
+            end
+        end
+
+        @testset "Collapsed Gibbs with UseAutoMarginalization" begin
+            p, y = [0.2, 0.3, 0.5], 1.75
+            def = @bugs begin
+                mu ~ dnorm(0, 1)
+                b ~ dnorm(0, 1)
+                c[1:3] ~ dmulti(p[1:3], 1)
+                y ~ dnorm(mu + b + c[1], 1)
+            end
+            data = (; p, y, c=Vector{Union{Missing,Int}}(missing, 3))
+            marg_model = JuliaBUGS.set_evaluation_mode(
+                JuliaBUGS.settrans(compile(def, data, (; mu=0.0, b=0.0)), true),
+                JuliaBUGS.UseAutoMarginalization(),
+            )
+
+            @test_throws r"marginalized out under UseAutoMarginalization" Gibbs(
+                marg_model,
+                OrderedDict(
+                    @varname(mu) => (HMC(0.4, 5), ADTypes.AutoForwardDiff()),
+                    @varname(b) => SliceSampling.SliceSteppingOut(1.0),
+                    @varname(c) => JuliaBUGS.EnumeratedSampler(),
+                ),
+            )
+            all_discrete_def = @bugs begin
+                c[1:3] ~ dmulti(p[1:3], 1)
+                y ~ dnorm(c[1], 1)
+            end
+            all_discrete = JuliaBUGS.set_evaluation_mode(
+                JuliaBUGS.settrans(compile(all_discrete_def, (; p, y)), true),
+                JuliaBUGS.UseAutoMarginalization(),
+            )
+            @test_throws r"no continuous parameters" Gibbs(all_discrete, RWMH(1))
+            @test Set(
+                keys(Gibbs(marg_model, SliceSampling.SliceSteppingOut(1.0)).sampler_map)
+            ) == Set([[@varname(mu)], [@varname(b)]])
+
+            gibbs = Gibbs(
+                marg_model,
+                OrderedDict(
+                    @varname(mu) => (HMC(0.4, 5), ADTypes.AutoForwardDiff()),
+                    @varname(b) => SliceSampling.SliceSteppingOut(1.0),
+                ),
+            )
+            _, init_state = AbstractMCMC.step(
+                StableRNG(85), AbstractMCMC.LogDensityModel(marg_model), gibbs
+            )
+            @test all(
+                cm ->
+                    cm.evaluation_mode isa JuliaBUGS.UseAutoMarginalization &&
+                    LogDensityProblems.dimension(cm) == 1,
+                values(init_state.cached_conditioned_models),
+            )
+
+            draws = AbstractMCMC.sample(
+                StableRNG(85), marg_model, gibbs, 1000; discard_initial=200, progress=false
+            )
+            # Conditional on c[1], E[mu | c, y] = E[b | c, y] = (y - c[1]) / 3, Var = 2/3.
+            weights = [p[i] * pdf(Normal(i == 1, sqrt(3)), y) for i in 1:3]
+            q = first(weights) / sum(weights)
+            mus = [draw.params[@varname(mu)] for draw in draws]
+            bs = [draw.params[@varname(b)] for draw in draws]
+            counts = [draw.params[@varname(c[1:3])] for draw in draws]
+            @test mean(mus) ≈ (y - q) / 3 atol = 0.13
+            @test mean(bs) ≈ (y - q) / 3 atol = 0.13
+            @test var(mus) ≈ 2 / 3 + q * (1 - q) / 9 atol = 0.15
+            @test all(c -> insupport(Multinomial(1, p), c) && eltype(c) == Int, counts)
+            @test mean(first, counts) ≈ q atol = 0.07
+            @test draws[1].stats.lp ≈ LogDensityProblems.logdensity(
+                marg_model, [draws[1].params[@varname(mu)], draws[1].params[@varname(b)]]
+            )
+        end
+
         @testset "Gradient-based samplers with AD backends" begin
             model_def = @bugs begin
                 μ ~ Normal(0, 10)
