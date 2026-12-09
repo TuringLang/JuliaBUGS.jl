@@ -1,5 +1,11 @@
 # JuliaBUGS Changelog
 
+## 0.18.4
+
+### Bug Fixes
+
+- Auto-marginalization recursed once for every node of the model, so a log density, its gradient, and latent recovery overflowed the stack on large models such as Cervix, whose 10114 nodes needed `ulimit -s` raised far above the default. It now recurses only at discrete latents, and Cervix fits in 8 MiB.
+
 ## 0.18.2
 
 ### Bug Fixes
