@@ -956,6 +956,37 @@ using JuliaBUGS.Model:
         end
     end
 
+    @testset "Stack depth grows with the discrete latents, not every node" begin
+        chain_def = @bugs begin
+            mu ~ dnorm(0, 1)
+            for i in 1:N
+                z[i] ~ dbern(0.5)
+                a[i, 1] = mu + z[i]
+                for j in 2:J
+                    a[i, j] = a[i, j - 1] * 1
+                end
+                y[i] ~ dnorm(a[i, J], 1)
+            end
+        end
+        N, J = 600, 10
+        y_obs = collect(range(-1, 2; length=N))
+        model = compile(chain_def, (N=N, J=J, y=y_obs))
+        model = set_evaluation_mode(settrans(model, true), UseAutoMarginalization())
+
+        mu = 0.4
+        expected =
+            logpdf(Normal(0, 1), mu) + sum(
+                log(0.5 * pdf(Normal(mu, 1), y) + 0.5 * pdf(Normal(mu + 1, 1), y)) for
+                y in y_obs
+            )
+        # A frame for each of the 7201 nodes needed at least 8 MiB of stack.
+        task = Task(
+            () -> Base.invokelatest(LogDensityProblems.logdensity, model, [mu]), 4 * 2^20
+        )
+        schedule(task)
+        @test fetch(task) ≈ expected
+    end
+
     @testset "ReverseDiff gradient compatibility" begin
         # Verify auto-marginalization works with ReverseDiff backend
         mixture_def = @bugs begin
