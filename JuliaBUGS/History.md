@@ -1,5 +1,20 @@
 # JuliaBUGS Changelog
 
+## 0.18.4
+
+### Improvements
+
+- `BUGSExamples` stores each example as plain files in `JuliaBUGS/BUGSExamples/`: the BUGS program, data, initial values and reference results. `Example`, `VOLUME_1`, `VOLUME_2`, `vol_1`, `vol_2` and each example's own name work as before.
+- `VOLUME_3` holds the Volume 3 examples, `VOLUME_2` adds Stagnant and Asia, and every Volume 1 example that loads with the package has its published reference results.
+- `BUGSExamples.load` reads any example by key, including those left out of the volumes because they cannot compile yet or are large, and `BUGSExamples.list()` lists them all.
+- `BUGSModelDef(program::String)` parses BUGS text at runtime and can preserve dotted names with `replace_period=false`.
+
+### Bug Fixes
+
+- `BUGSExamples.biopsies` previously used the initial values of the multivariate Orange Trees example.
+- `BUGSExamples.stacks` initial values included `phi`, which is not in the model.
+- `BUGSExamples.ice` called an undefined `expr` where its program's log link means `exp`.
+
 ## 0.18.2
 
 ### Bug Fixes
