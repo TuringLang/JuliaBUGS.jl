@@ -13,6 +13,7 @@
 
 - `BUGSExamples.biopsies` previously used the initial values of the multivariate Orange Trees example.
 - `BUGSExamples.stacks` initial values included `phi`, which is not in the model.
+- `BUGSExamples.ice` called an undefined `expr` where its program's log link means `exp`.
 
 ## 0.18.2
 
