@@ -20,6 +20,12 @@
 - `BUGSExamples.biopsies` previously used the initial values of the multivariate Orange Trees example.
 - `BUGSExamples.stacks` initial values included `phi`, which is not in the model.
 
+## 0.18.2
+
+### Bug Fixes
+
+- Auto-marginalization falls back to `UseGraph()` for multivariate discrete latents such as multinomial counts. Gibbs rejects these variables in blocks that require continuous samplers (#574).
+
 ## 0.18.1
 
 ### Bug Fixes

@@ -21,14 +21,14 @@ end
     dlogis(μ, τ)
 
 Return an instance of [Logistic](https://juliastats.org/Distributions.jl/latest/univariate/#Distributions.Logistic) 
-with location parameter ``μ`` and scale parameter ``\\frac{1}{√τ}``.
+with location parameter ``μ`` and scale parameter ``\\frac{1}{τ}``.
 
 ```math
-p(x|μ,τ) = \\frac{\\sqrt{τ} e^{-\\sqrt{τ}(x-μ)}}{(1+e^{-\\sqrt{τ}(x-μ)})^2}
+p(x|μ,τ) = \\frac{τ e^{τ(x-μ)}}{(1+e^{τ(x-μ)})^2}
 ```
 """
 function dlogis(μ, τ)
-    s = 1 / √τ
+    s = 1 / τ
     return Logistic(μ, s)
 end
 
@@ -91,14 +91,14 @@ end
     ddexp(μ, τ)
 
 Return an instance of [Laplace (Double Exponential)](https://juliastats.org/Distributions.jl/latest/univariate/#Distributions.Laplace) 
-with location ``μ`` and scale ``\\frac{1}{\\sqrt{τ}}``.
+with location ``μ`` and scale ``\\frac{1}{τ}``.
 
 ```math
-p(x|μ,τ) = \\frac{\\sqrt{τ}}{2} e^{-\\sqrt{τ} |x-μ|}
+p(x|μ,τ) = \\frac{τ}{2} e^{-τ |x-μ|}
 ```
 """
 function ddexp(μ, τ)
-    b = 1 / √τ
+    b = 1 / τ
     return Laplace(μ, b)
 end
 
@@ -331,7 +331,7 @@ p(x|a,b) = \\frac{a b^a}{x^{a+1}}
 ```
 """
 function dpar(a, b)
-    return Pareto(b, a)
+    return Pareto(a, b)
 end
 
 """
