@@ -1,10 +1,16 @@
 # JuliaBUGS Changelog
 
-## 0.18.2
+## 0.18.4
 
 ### Improvements
 
 - Auto-marginalized log densities reserved room for up to a million cached entries on every evaluation, which cost about 50 MiB a call and hundreds of MiB a ForwardDiff gradient.
+
+## 0.18.2
+
+### Bug Fixes
+
+- Auto-marginalization falls back to `UseGraph()` for multivariate discrete latents such as multinomial counts. Gibbs rejects these variables in blocks that require continuous samplers (#574).
 
 ## 0.18.1
 

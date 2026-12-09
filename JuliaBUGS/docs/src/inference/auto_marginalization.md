@@ -420,7 +420,21 @@ Enable auto-marginalization on a compiled model:
     model = settrans(model, true)
     model = set_evaluation_mode(model, UseAutoMarginalization())
 
-Requires transformed space. Discrete variables must have finite support (Categorical, Bernoulli, etc.).
+Requires transformed space. Marginalization supports finite univariate discrete latents such as
+Categorical and Bernoulli. For `dmulti(p, n)` with fixed `n` trials and `K` categories,
+it sums over the `binomial(n + K - 1, K - 1)` possible count vectors (the `K` one-hot
+vectors when `n = 1`). As with any enumerated discrete distribution, a large support can
+make marginalization slow. Observed counts are scored directly, without enumeration.
+Other multivariate discrete latents still cause a warning and fallback.
+
+Reconstructed counts use the model array's element type. To get integer vectors for an
+entirely latent `c[1:K]`, pass `c=Vector{Union{Missing,Int}}(missing, K)` in the data.
+
+`Gibbs` also composes with `UseAutoMarginalization()`: on a marginalized model it runs
+collapsed Gibbs over only the continuous parameter blocks (keeping marginalized discrete
+latents summed out inside each block's conditional), and recovers the discrete latents
+during chain reconstruction just like NUTS. Omit marginalized discrete variables from the
+`Gibbs` sampler map.
 
 See [Evaluation Modes](evaluation_modes.md) for more on `set_evaluation_mode`. A quantity
 derived from a marginalized discrete latent — for example a predicted observation or the
