@@ -1,10 +1,16 @@
 # JuliaBUGS Changelog
 
-## 0.18.2
+## 0.18.4
 
 ### Improvements
 
 - Recovering the marginalized discrete latents of a draw, and each `EnumeratedSampler` step, summed out the rest of the model again for every latent, which took seconds a draw for the 101 latents of Eye Tracking and minutes for the 1929 of Cervix.
+
+## 0.18.2
+
+### Bug Fixes
+
+- Auto-marginalization falls back to `UseGraph()` for multivariate discrete latents such as multinomial counts. Gibbs rejects these variables in blocks that require continuous samplers (#574).
 
 ## 0.18.1
 
