@@ -85,14 +85,26 @@ function validate_gibbs_component(
     var_lengths =
         model.transformed ? model.transformed_var_lengths : model.untransformed_var_lengths
     block_types = Dict(zip(variables, node_types))
-    # The flat vector follows the model's parameter order, not the order of the block.
+    # MH moves the flat vector of the conditioned model that the first Gibbs step builds,
+    # whose parameter order can differ from the parent's, as in generated mode.
+    block_order = if length(variables) == 1
+        variables
+    else
+        condition_on = setdiff(Model.sampled_parameters(model), variables)
+        Model.model_parameters(AbstractPPL.condition(model, condition_on))
+    end
     coordinates = VarName[]
-    for variable in Model.sampled_parameters(model)
+    for variable in block_order
         haskey(block_types, variable) || continue
         append!(coordinates, fill(variable, var_lengths[variable]))
     end
-    # AdvancedMH reports a proposal of the wrong dimension when it first proposes.
-    length(coordinates) == length(supports) || return nothing
+    # AdvancedMH does not check the length, and scores coordinates the model never reads.
+    length(coordinates) == length(supports) || throw(
+        ArgumentError(
+            "The MetropolisHastings proposal has $(length(supports)) coordinates, but " *
+            "the Gibbs block $(collect(block_order)) has $(length(coordinates)).",
+        ),
+    )
     for (variable, support) in zip(coordinates, supports)
         expected = if block_types[variable] === :continuous
             Distributions.Continuous
@@ -106,7 +118,7 @@ function validate_gibbs_component(
             ArgumentError(
                 "The MetropolisHastings proposal is $(kind(support)) on the " *
                 "$(kind(expected)) variable $variable, which it could not sample. " *
-                "Proposals follow the order of the model's parameters; give " *
+                "Proposals follow the block's order $(collect(block_order)); give " *
                 "$variable a $(kind(expected)) one.",
             ),
         )

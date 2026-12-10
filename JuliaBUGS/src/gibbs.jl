@@ -131,8 +131,8 @@ AD backends. A block consisting only of finite discrete variables is always upda
 exactly with `EnumeratedSampler`, irrespective of the sampler supplied for that block.
 A block mixing finite discrete variables with other parameter types can instead use
 `AdvancedMH.MetropolisHastings`. Its proposal must be discrete on the coordinates of
-discrete variables and continuous on the others, in the order of the model's parameters;
-`Gibbs` rejects a proposal made of distributions that does otherwise.
+discrete variables and continuous on the others. `Gibbs` checks a proposal made of
+distributions against the block's coordinates and reports the order it expects.
 Use `(mh_sampler, n)` to take `n` Metropolis transitions on the same full conditional
 per sweep before advancing the next block. All-finite blocks still draw exactly once.
 When `model` is in `UseAutoMarginalization` mode, `Gibbs` runs collapsed Gibbs over only

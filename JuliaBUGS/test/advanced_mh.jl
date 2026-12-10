@@ -162,6 +162,43 @@ using JuliaBUGS: @model, EnumeratedSampler, Gibbs, gibbs_internal
         @test_throws r"positive integer `n`" Gibbs(
             model, OrderedDict(block => (RobustAdaptiveMetropolis(), 3))
         )
+        # AdvancedMH would score the extra coordinate on candidates and bias the chain.
+        extra = StaticMH([[proposals[v] for v in block]; Normal()])
+        @test_throws r"has 4 coordinates" Gibbs(model, OrderedDict(block => extra))
+
+        # In generated mode a conditioned block can order its parameters differently from
+        # the parent. Gibbs must accept the order MH moves, and only that one.
+        @model function counts_and_means((; x, y), N)
+            for i in 1:N
+                x[i] ~ Poisson(1)
+                y[i] ~ Normal(x[i], 1)
+            end
+        end
+        generated = JuliaBUGS.set_evaluation_mode(
+            counts_and_means((;), 3), JuliaBUGS.UseGeneratedLogDensityFunction()
+        )
+        pair = [@varname(x[1]), @varname(y[3])]
+        others = OrderedDict{Any,Any}(
+            v => (AbstractPPL.getsym(v) === :x ? StaticMH([Poisson(1)]) : RWMH([Normal()]))
+            for v in setdiff(JuliaBUGS.Model.model_parameters(generated), pair)
+        )
+        accepted = 0
+        for pair_proposals in ([Poisson(1), Normal()], [Normal(), Poisson(1)])
+            sampler_map = merge(
+                OrderedDict{Any,Any}(pair => StaticMH(pair_proposals)), others
+            )
+            gibbs = try
+                Gibbs(generated, sampler_map)
+            catch e
+                e isa ArgumentError || rethrow()
+                continue
+            end
+            accepted += 1
+            draws = sample(StableRNG(125), generated, gibbs, 100; progress=false)
+            @test length(unique(d.params[@varname(x[1])] for d in draws)) > 1
+            @test length(unique(d.params[@varname(y[3])] for d in draws)) > 1
+        end
+        @test accepted == 1
     end
 
     @testset "Gibbs retargets adaptive MH state" begin
