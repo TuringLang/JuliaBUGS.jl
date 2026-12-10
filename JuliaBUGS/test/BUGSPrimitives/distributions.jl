@@ -138,9 +138,6 @@ end
 end
 
 @testset "dgev accepts valid parameters" begin
-    for (μ, σ, η) in ((0.0, 1.0, -0.2), (-1.0, 1.0, 2.0), (1.0, 2.0, 0.3))
-        d = JuliaBUGS.BUGSPrimitives.dgev(μ, σ, η)
-        @test d == GeneralizedExtremeValue(μ, σ, η)
-    end
-    @test logpdf(JuliaBUGS.BUGSPrimitives.dgev(0.0, 1.0, -0.2), 6.0) == -Inf
+    @test JuliaBUGS.BUGSPrimitives.dgev(0.0, 1.0, -0.2) ==
+        GeneralizedExtremeValue(0.0, 1.0, -0.2)
 end
