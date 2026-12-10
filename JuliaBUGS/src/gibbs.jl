@@ -327,7 +327,9 @@ function _keep_scalar_type(value::Real, ::T) where {T<:Union{Bool,Int,Float64}}
     value isa T && return value
     # A continuous value initialized from an integer keeps the float it moved to.
     T <: Integer && !(isinteger(value) && typemin(T) <= value <= typemax(T)) && return value
-    return convert(T, value)
+    converted = convert(T, value)
+    # A value the old type cannot hold exactly, such as an integer above 2^53, is kept.
+    return converted == value ? converted : value
 end
 
 function gibbs_internal(
