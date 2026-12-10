@@ -7,7 +7,18 @@ on:
     paths:
       - 'JuliaBUGS/**'
       - '.github/workflows/Benchmark.yml'
+      # The benchmarks do not read the docs, the tests, the changelog, or the README.
+      - '!JuliaBUGS/docs/**'
+      - '!JuliaBUGS/test/**'
+      - '!JuliaBUGS/History.md'
+      - '!JuliaBUGS/README.md'
   workflow_dispatch:
+
+concurrency:
+  # Skip intermediate builds: always.
+  # Cancel intermediate builds: only if it is a pull request build.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 
 jobs:
   benchmark:

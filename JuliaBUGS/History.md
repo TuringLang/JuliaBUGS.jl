@@ -1,5 +1,27 @@
 # JuliaBUGS Changelog
 
+## 0.18.4
+
+### Bug Fixes
+
+- `step(x)` now returns 1 at `x = 0`, as BUGS and JAGS define it. It returned 0, so a count tested with `step(n - 1)` missed every `n = 1`. Models whose `step` argument can be exactly zero give different results (#572).
+- `rank(v, i)` now returns the number of elements of `v` that are less than or equal to `v[i]`, as BUGS defines it. It returned the `i`-th smallest value, which is what `ranked` does (#581).
+- `rank` and `logdet` now work in `@bugs` models. LinearAlgebra exports both names too, so a model that called either one failed to compile (#586).
+- `logfact(x)` now accepts non-integer arguments and arguments above 20, which threw (#581).
+- `dgev` no longer rejects valid parameters. A check unrelated to the support made the log density `-Inf` for some locations, such as every `μ` in `[0, 0.2]` for `dgev(μ, 1, -0.2)` (#583, closes #582).
+- `dgev` with a scale `σ ≤ 0` now gives a log density of `-Inf`, like other invalid parameters, instead of an error that stopped sampling (#586).
+
+### Improvements
+
+- Auto-marginalized log densities no longer reserve room for a million cached entries on every evaluation, which cost about 50 MiB a call and hundreds of MiB a ForwardDiff gradient (#571).
+- Recovering the marginalized discrete latents of a draw, and each `EnumeratedSampler` step, now sums out the rest of the model once instead of again for every latent. A draw takes milliseconds where it took seconds for the 101 latents of Eye Tracking and up to minutes for the 1929 of Cervix (#573).
+
+## 0.18.3
+
+### Bug Fixes
+
+- `dlogis(μ, τ)` and `ddexp(μ, τ)` now use scale `1 / τ`, and `dpar(a, b)` takes shape `a` then scale `b`, as BUGS defines them. The first two used scale `1 / √τ`, and `dpar` passed its arguments to `Pareto` in the wrong order (#578, closes #575).
+
 ## 0.18.2
 
 ### Bug Fixes

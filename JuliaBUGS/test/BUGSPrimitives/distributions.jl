@@ -39,6 +39,45 @@ end
     @test pdf(JuliaBUGS.dweib(1.0, 3.0), 0.7) ≈ pdf(Exponential(1 / 3.0), 0.7)
 end
 
+@testset "dlogis matches the BUGS parameterization" begin
+    # BUGS: p(x | μ, τ) = τ * exp(τ * (x - μ)) / (1 + exp(τ * (x - μ)))^2
+    bugs_logis_pdf(x, μ, τ) = τ * exp(τ * (x - μ)) / (1 + exp(τ * (x - μ)))^2
+    for (μ, τ) in ((0.0, 4.0), (1.5, 0.5), (-2.0, 3.0), (0.0, 1.0)),
+        x in (-1.2, 0.0, 0.3, 2.5)
+
+        d = JuliaBUGS.dlogis(μ, τ)
+        @test pdf(d, x) ≈ bugs_logis_pdf(x, μ, τ)
+        @test logpdf(d, x) ≈ log(bugs_logis_pdf(x, μ, τ))
+    end
+end
+
+@testset "ddexp matches the BUGS parameterization" begin
+    # BUGS: p(x | μ, τ) = (τ / 2) * exp(-τ * |x - μ|)
+    bugs_dexp_pdf(x, μ, τ) = (τ / 2) * exp(-τ * abs(x - μ))
+    for (μ, τ) in ((0.0, 4.0), (1.5, 0.5), (-2.0, 3.0), (0.0, 1.0)),
+        x in (-1.2, 0.0, 0.3, 1.5, 2.5)
+
+        d = JuliaBUGS.ddexp(μ, τ)
+        @test pdf(d, x) ≈ bugs_dexp_pdf(x, μ, τ)
+        @test logpdf(d, x) ≈ log(bugs_dexp_pdf(x, μ, τ))
+    end
+end
+
+@testset "dpar matches the BUGS parameterization" begin
+    # BUGS: p(x | a, b) = a * b^a / x^(a + 1), for x >= b (shape a, scale b)
+    bugs_par_pdf(x, a, b) = x >= b ? a * b^a / x^(a + 1) : 0.0
+    for (a, b) in ((2.5, 1.2), (1.2, 2.5), (0.5, 3.0), (4.0, 0.5))
+        d = JuliaBUGS.dpar(a, b)
+        @test shape(d) == a
+        @test scale(d) == b
+        @test minimum(d) == b
+        for x in (b * 0.5, b, b * 1.5, b + 3.0)
+            @test pdf(d, x) ≈ bugs_par_pdf(x, a, b)
+            @test logpdf(d, x) ≈ (x >= b ? log(bugs_par_pdf(x, a, b)) : -Inf)
+        end
+    end
+end
+
 @testset "dt with non-standard location/scale can be sampled" begin
     using StableRNGs: StableRNG
     using Statistics: median, quantile
@@ -96,4 +135,10 @@ end
         return x[1] + Bijectors.bijector(d)(150.0)
     end
     @test ReverseDiff.gradient(f, [9.0]) == [1.0]
+end
+
+@testset "dgev accepts valid parameters" begin
+    @test JuliaBUGS.BUGSPrimitives.dgev(0.0, 1.0, -0.2) ==
+        GeneralizedExtremeValue(0.0, 1.0, -0.2)
+    @test_throws DomainError JuliaBUGS.BUGSPrimitives.dgev(0.0, -1.0, 0.2)
 end

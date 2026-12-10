@@ -353,9 +353,11 @@ function draw_environment_and_logp(model::BUGSModel, sample::AbstractVector)
     return evaluate!!(model, sample)
 end
 function draw_environment_and_logp(model::BUGSModel, sample::NamedTuple)
-    model_with_env = BangBang.setproperty!!(
-        model, :evaluation_env, merge(model.evaluation_env, sample)
-    )
+    merged_env = merge(model.evaluation_env, sample)
+    if model.evaluation_mode isa UseAutoMarginalization
+        return evaluate!!(model, getparams(model, merged_env))
+    end
+    model_with_env = BangBang.setproperty!!(model, :evaluation_env, merged_env)
     return evaluate!!(model_with_env)
 end
 
