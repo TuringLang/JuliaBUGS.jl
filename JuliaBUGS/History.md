@@ -4,6 +4,7 @@
 
 ### Improvements
 
+- Auto-marginalized log densities reserved room for up to a million cached entries on every evaluation, which cost about 50 MiB a call and hundreds of MiB a ForwardDiff gradient.
 - Recovering the marginalized discrete latents of a draw, and each `EnumeratedSampler` step, summed out the rest of the model again for every latent, which took seconds a draw for the 101 latents of Eye Tracking and minutes for the 1929 of Cervix.
 
 ## 0.18.2
