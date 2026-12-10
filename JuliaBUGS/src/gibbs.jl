@@ -74,6 +74,15 @@ function _select_gibbs_component_sampler(
     return selected isa EnumeratedSampler ? selected : (selected, steps)
 end
 
+function _select_gibbs_component_sampler(_node_types, (sampler, steps)::Tuple{Any,Real})
+    throw(
+        ArgumentError(
+            "`(sampler, n)` repeats an `AdvancedMH.MetropolisHastings` update a positive " *
+            "integer `n` times per sweep; got `($(nameof(typeof(sampler))), $steps)`.",
+        ),
+    )
+end
+
 function _select_gibbs_component_sampler(node_types, sampler)
     finite_discrete = node_types .=== :discrete_finite
     if all(finite_discrete)
@@ -121,8 +130,9 @@ expansion for array parameters and ensures gradient-based samplers have explicit
 AD backends. A block consisting only of finite discrete variables is always updated
 exactly with `EnumeratedSampler`, irrespective of the sampler supplied for that block.
 A block mixing finite discrete variables with other parameter types can instead use
-`AdvancedMH.MetropolisHastings`. Its proposal must keep integer coordinates integer
-and allow continuous coordinates to explore their continuous support.
+`AdvancedMH.MetropolisHastings`. Its proposal must be discrete on the coordinates of
+discrete variables and continuous on the others, in the order of the model's parameters;
+`Gibbs` rejects a proposal made of distributions that does otherwise.
 Use `(mh_sampler, n)` to take `n` Metropolis transitions on the same full conditional
 per sweep before advancing the next block. All-finite blocks still draw exactly once.
 When `model` is in `UseAutoMarginalization` mode, `Gibbs` runs collapsed Gibbs over only
@@ -224,6 +234,9 @@ using Mooncake
 # Use random-walk MH for all scalar parameters
 gibbs = Gibbs(model, RWMH([Normal(0, 0.1)]))
 
+# Take three of those transitions on each parameter per sweep
+gibbs = Gibbs(model, (RWMH([Normal(0, 0.1)]), 3))
+
 # Use HMC for all parameters (each updated individually)
 gibbs = Gibbs(model, (HMC(0.01, 10), AutoMooncake()))
 # Note: For gradient-based samplers, you must specify the AD backend
@@ -238,6 +251,7 @@ function Gibbs(
     sampler::Union{
         AbstractMCMC.AbstractSampler,
         Tuple{<:AbstractMCMC.AbstractSampler,<:ADTypes.AbstractADType},
+        Tuple{<:AdvancedMH.MetropolisHastings,<:Integer},
     },
 )
     sampler_map = OrderedDict([

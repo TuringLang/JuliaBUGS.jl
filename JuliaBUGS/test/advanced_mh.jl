@@ -145,6 +145,23 @@ using JuliaBUGS: @model, EnumeratedSampler, Gibbs, gibbs_internal
                 (k + 0.5) / 2 atol = 0.05
         end
         @test_throws ArgumentError Gibbs(model, OrderedDict(block => EnumeratedSampler()))
+        # Accepted and rejected proposals must leave the same value types behind.
+        @test all(
+            d -> d.params[@varname(k)] isa Int && d.params[@varname(n)] isa Int, draws
+        )
+
+        # A proposal that cannot reach a variable's support would never move it.
+        @test_throws r"continuous on the discrete variable k" Gibbs(
+            model, OrderedDict(block => RWMH(MvNormal(zeros(3), I)))
+        )
+        lattice_b = StaticMH([v == @varname(b) ? Poisson(1) : proposals[v] for v in block])
+        @test_throws r"discrete on the continuous variable b" Gibbs(
+            model, OrderedDict(block => lattice_b)
+        )
+        @test_throws r"positive integer `n`" Gibbs(model, OrderedDict(block => (mh, 2.0)))
+        @test_throws r"positive integer `n`" Gibbs(
+            model, OrderedDict(block => (RobustAdaptiveMetropolis(), 3))
+        )
     end
 
     @testset "Gibbs retargets adaptive MH state" begin
@@ -167,6 +184,8 @@ using JuliaBUGS: @model, EnumeratedSampler, Gibbs, gibbs_internal
 
         @test all(isfinite, chain[:x])
         @test all(isfinite, chain[:y])
+        repeated = Gibbs(model, (RWMH([Normal(0, 1)]), 2))
+        @test all(s -> s isa Tuple && last(s) == 2, values(repeated.sampler_map))
         ensemble = Ensemble(4, StretchProposal(MvNormal(zeros(2), I)))
         @test_throws ArgumentError Gibbs(
             model, OrderedDict([@varname(x), @varname(y)] => ensemble)

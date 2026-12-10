@@ -49,9 +49,69 @@ function validate_gibbs_component(
     model::BUGSModel,
     variables,
     node_types,
-    sampler_tuple::Tuple{<:AdvancedMH.MHSampler,<:ADTypes.AbstractADType},
+    sampler_tuple::Union{
+        Tuple{<:AdvancedMH.MHSampler,<:ADTypes.AbstractADType},
+        Tuple{<:AdvancedMH.MetropolisHastings,<:Integer},
+    },
 )
     return validate_gibbs_component(model, variables, node_types, first(sampler_tuple))
+end
+
+# Value support of the proposal on each coordinate of the flat parameter vector, or
+# `nothing` when the proposal does not say, as for a function.
+_proposal_supports(proposal::AdvancedMH.Proposal) = _proposal_supports(proposal.proposal)
+function _proposal_supports(proposal::Distributions.Distribution)
+    return fill(Distributions.value_support(typeof(proposal)), length(proposal))
+end
+# A product of discrete and continuous components reports a continuous support.
+function _proposal_supports(proposal::Distributions.ProductDistribution)
+    return _proposal_supports(collect(proposal.dists))
+end
+function _proposal_supports(proposals::AbstractArray)
+    supports = map(_proposal_supports, proposals)
+    any(isnothing, supports) && return nothing
+    return reduce(vcat, supports; init=Type[])
+end
+_proposal_supports(_proposal) = nothing
+
+# A continuous proposal never lands on the support of a discrete variable, and a discrete
+# one confines a continuous variable to a lattice. Every such proposal is rejected or
+# leaves most of the support unreachable, so the block would not target its conditional.
+function validate_gibbs_component(
+    model::BUGSModel, variables, node_types, sampler::AdvancedMH.MetropolisHastings
+)
+    supports = _proposal_supports(sampler.proposal)
+    supports === nothing && return nothing
+    var_lengths =
+        model.transformed ? model.transformed_var_lengths : model.untransformed_var_lengths
+    block_types = Dict(zip(variables, node_types))
+    # The flat vector follows the model's parameter order, not the order of the block.
+    coordinates = VarName[]
+    for variable in Model.sampled_parameters(model)
+        haskey(block_types, variable) || continue
+        append!(coordinates, fill(variable, var_lengths[variable]))
+    end
+    # AdvancedMH reports a proposal of the wrong dimension when it first proposes.
+    length(coordinates) == length(supports) || return nothing
+    for (variable, support) in zip(coordinates, supports)
+        expected = if block_types[variable] === :continuous
+            Distributions.Continuous
+        else
+            Distributions.Discrete
+        end
+        support in (Distributions.Continuous, Distributions.Discrete) || continue
+        support === expected && continue
+        kind(S) = S === Distributions.Continuous ? "continuous" : "discrete"
+        throw(
+            ArgumentError(
+                "The MetropolisHastings proposal is $(kind(support)) on the " *
+                "$(kind(expected)) variable $variable, which it could not sample. " *
+                "Proposals follow the order of the model's parameters; give " *
+                "$variable a $(kind(expected)) one.",
+            ),
+        )
+    end
+    return nothing
 end
 
 function AbstractMCMC.setparams!!(
