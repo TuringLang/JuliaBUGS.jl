@@ -298,6 +298,24 @@ function _gibbs_gradient_model(state, group, model, adtype)
     return BUGSModelWithGradient(model, adtype)
 end
 
+# A block written back from a flat vector takes that vector's element type, which for
+# Metropolis-Hastings differs between an accepted and a rejected proposal. Keeping the
+# type each scalar had keeps the environment's type, and so the preparations cached for
+# the other blocks, the same from sweep to sweep.
+function _keep_scalar_types(
+    evaluation_env::NamedTuple{names}, previous::NamedTuple{names}
+) where {names}
+    return map(_keep_scalar_type, evaluation_env, previous)
+end
+
+_keep_scalar_type(value, _previous) = value
+function _keep_scalar_type(value::Real, ::T) where {T<:Union{Bool,Int,Float64}}
+    value isa T && return value
+    # A continuous value initialized from an integer keeps the float it moved to.
+    T <: Integer && !(isinteger(value) && typemin(T) <= value <= typemax(T)) && return value
+    return convert(T, value)
+end
+
 function gibbs_internal(
     rng::Random.AbstractRNG, cond_model::BUGSModel, ::EnumeratedSampler, _state=nothing
 )
@@ -594,9 +612,8 @@ function AbstractMCMC.step(
             sub_state = AbstractMCMC.setparams!!(logdensitymodel, sub_state, θ_new)
         end
 
-        evaluation_env, new_sub_state = gibbs_internal(
-            rng, cond_model, sub_sampler, sub_state
-        )
+        updated_env, new_sub_state = gibbs_internal(rng, cond_model, sub_sampler, sub_state)
+        evaluation_env = _keep_scalar_types(updated_env, evaluation_env)
 
         if !isnothing(new_sub_state)
             state.sub_states[variables_to_update] = new_sub_state

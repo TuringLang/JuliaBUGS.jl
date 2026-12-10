@@ -857,6 +857,34 @@ using StatsBase: mode
             @test lp_reused ≈ lp_fresh
             @test g_reused ≈ g_fresh
             @test g_reused[1] ≈ -q[1] + sum(updated_env.n) - 2 * exp(q[1])
+
+            # MH hands a scalar back as an integer when it accepts and as a float when
+            # it rejects; neither may change the types the preparation was built for.
+            scalar_def = @bugs begin
+                x ~ Normal(0, 1)
+                n ~ dpois(exp(x))
+                y ~ dnorm(n, 1)
+            end
+            scalar_model = compile(scalar_def, (; y=2.0), (; x=0.0, n=1))
+            scalar_gibbs = Gibbs(
+                scalar_model,
+                OrderedDict(
+                    @varname(x) => (HMC(0.2, 5), adtype),
+                    @varname(n) => StaticMH([Poisson(2)]),
+                ),
+            )
+            scalar_lmodel = AbstractMCMC.LogDensityModel(scalar_model)
+            rng = StableRNG(103)
+            _, state = AbstractMCMC.step(rng, scalar_lmodel, scalar_gibbs)
+            preps, n_values = Any[], Int[]
+            for _ in 1:30
+                _, state = AbstractMCMC.step(rng, scalar_lmodel, scalar_gibbs, state)
+                push!(preps, state.gradient_models[x_block].prep)
+                push!(n_values, state.evaluation_env.n)
+            end
+            @test all(prep -> prep === first(preps), preps)
+            # Both outcomes occurred: n moved on some sweeps and kept its value on others.
+            @test 1 < length(unique(n_values)) < length(n_values)
         end
 
         @testset "Finite discrete blocks use exact Gibbs updates" begin
