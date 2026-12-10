@@ -10,6 +10,7 @@
 - `logfact(x)` now accepts non-integer arguments and arguments above 20, which threw (#581).
 - `dgev` no longer rejects valid parameters. A check unrelated to the support made the log density `-Inf` for some locations, such as every `μ` in `[0, 0.2]` for `dgev(μ, 1, -0.2)` (#583, closes #582).
 - `dgev` with a scale `σ ≤ 0` now gives a log density of `-Inf`, like other invalid parameters, instead of an error that stopped sampling (#586).
+- Generated log density no longer changes stored model values or shares its work arrays across calls. Indexed writes preserve floating-point, dual, and `BigFloat` values (#579, closes #560).
 - `Gibbs` now throws an `ArgumentError` for a `MetropolisHastings` proposal that is continuous on a discrete variable or discrete on a continuous one. Such a block was accepted and then never moved the variable, as with `RWMH([Normal(0, 1)])` on a Poisson count (#580).
 
 ### Improvements

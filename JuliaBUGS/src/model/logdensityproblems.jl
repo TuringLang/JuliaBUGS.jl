@@ -219,9 +219,7 @@ function _logdensity_for_gradient(x::AbstractVector, model::BUGSModel)
     return _eval_logdensity(model, model.evaluation_mode, x)
 end
 
-# The generated function writes each parameter and deterministic value into the
-# evaluation environment and reads it back, so the whole environment goes to
-# AbstractPPL as `scratch`.
+# The generated function reads the evaluation environment and owns its work arrays.
 struct _GeneratedLogDensity{F}
     f::F
 end
@@ -240,7 +238,7 @@ function _prepare_logdensity_gradient(
 )
     if model.evaluation_mode isa UseGeneratedLogDensityFunction
         problem = _GeneratedLogDensity(model.log_density_computation_function)
-        return AbstractPPL.prepare(adtype, problem, x; scratch=(model.evaluation_env,))
+        return AbstractPPL.prepare(adtype, problem, x; context=(model.evaluation_env,))
     elseif _prep_takes_evaluation_env(adtype, model)
         # The graph stays fixed in a Gibbs block, but the other blocks change its inputs.
         problem =
