@@ -33,6 +33,11 @@ jobs:
     name: ${{ matrix.test_group }} - Julia ${{ matrix.version }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.version == 'pre' }}
+    env:
+      # Runners have different CPUs, and a package image compiled for one is recompiled on
+      # another. Compiling for the targets of Julia's own system image lets every runner
+      # reuse the cached images. The LTS has no `sysimage` keyword, so its targets are listed.
+      JULIA_CPU_TARGET: ${{ matrix.version == 'lts' && 'generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1)' || 'sysimage' }}
     strategy:
       fail-fast: false
       matrix:
@@ -80,10 +85,10 @@ jobs:
           path: |
             ~/.julia
             ~/.julia/artifacts
-          key: ${{ runner.os }}-julia-${{ matrix.version }}-${{ matrix.arch }}-${{ hashFiles('JuliaBUGS/**/Project.toml', 'JuliaBUGS/**/Manifest.toml') }}
+          # `portable` keeps these apart from the caches compiled for one runner's CPU.
+          key: ${{ runner.os }}-julia-${{ matrix.version }}-${{ matrix.arch }}-portable-${{ hashFiles('JuliaBUGS/**/Project.toml', 'JuliaBUGS/**/Manifest.toml') }}
           restore-keys: |
-            ${{ runner.os }}-julia-${{ matrix.version }}-${{ matrix.arch }}-
-            ${{ runner.os }}-julia-${{ matrix.version }}-
+            ${{ runner.os }}-julia-${{ matrix.version }}-${{ matrix.arch }}-portable-
 
       - uses: julia-actions/julia-buildpkg@v1
         with:
