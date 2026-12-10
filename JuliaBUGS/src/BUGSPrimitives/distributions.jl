@@ -347,6 +347,9 @@ p(x|μ,σ,η) = \\frac{1}{σ} \\left(1 + η \\frac{x - μ}{σ}\\right)^{-\\frac{
 where ``\\frac{η(x - μ)}{σ} > -1``.
 """
 function dgev(μ, σ, η)
+    if σ ≤ 0
+        throw(DomainError((μ, σ, η), "Requires σ > 0"))
+    end
     return GeneralizedExtremeValue(μ, σ, η)
 end
 
