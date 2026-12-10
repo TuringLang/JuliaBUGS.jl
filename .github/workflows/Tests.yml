@@ -7,23 +7,42 @@ on:
     paths:
       - 'JuliaBUGS/**'
       - '.github/workflows/Tests.yml'
+      # No test reads the docs, the benchmarks, the changelog, or the README.
+      - '!JuliaBUGS/docs/**'
+      - '!JuliaBUGS/benchmark/**'
+      - '!JuliaBUGS/History.md'
+      - '!JuliaBUGS/README.md'
   pull_request:
     paths:
       - 'JuliaBUGS/**'
       - '.github/workflows/Tests.yml'
+      - '!JuliaBUGS/docs/**'
+      - '!JuliaBUGS/benchmark/**'
+      - '!JuliaBUGS/History.md'
+      - '!JuliaBUGS/README.md'
   workflow_dispatch:
+
+concurrency:
+  # Skip intermediate builds: always.
+  # Cancel intermediate builds: only if it is a pull request build.
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 
 jobs:
   test:
     name: ${{ matrix.test_group }} - Julia ${{ matrix.version }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.version == 'pre' }}
+    env:
+      # Runners have different CPUs, and a package image compiled for one is recompiled on
+      # another. Compiling for the targets of Julia's own system image lets every runner
+      # reuse the cached images. The LTS has no `sysimage` keyword, so its targets are listed.
+      JULIA_CPU_TARGET: ${{ matrix.version == 'lts' && 'generic;sandybridge,-xsaveopt,clone_all;haswell,-rdrnd,base(1)' || 'sysimage' }}
     strategy:
       fail-fast: false
       matrix:
         version:
           - 'lts'
-          - '1.11'
           - '1'
           # - 'min'
           # - 'pre'
@@ -66,10 +85,10 @@ jobs:
           path: |
             ~/.julia
             ~/.julia/artifacts
-          key: ${{ runner.os }}-julia-${{ matrix.version }}-${{ matrix.arch }}-${{ hashFiles('JuliaBUGS/**/Project.toml', 'JuliaBUGS/**/Manifest.toml') }}
+          # `portable` keeps these apart from the caches compiled for one runner's CPU.
+          key: ${{ runner.os }}-julia-${{ matrix.version }}-${{ matrix.arch }}-portable-${{ hashFiles('JuliaBUGS/**/Project.toml', 'JuliaBUGS/**/Manifest.toml') }}
           restore-keys: |
-            ${{ runner.os }}-julia-${{ matrix.version }}-${{ matrix.arch }}-
-            ${{ runner.os }}-julia-${{ matrix.version }}-
+            ${{ runner.os }}-julia-${{ matrix.version }}-${{ matrix.arch }}-portable-
 
       - uses: julia-actions/julia-buildpkg@v1
         with:
@@ -84,18 +103,19 @@ jobs:
         uses: julia-actions/julia-runtest@v1
         with:
           project: JuliaBUGS
-          coverage: ${{ matrix.version == '1.11' }}
+          coverage: ${{ matrix.version == '1' }}
           force_latest_compatible_version: false
         env:
           TEST_GROUP: ${{ matrix.test_group }}
           JULIA_NUM_THREADS: ${{ matrix.test_group == 'parallel_sampling' && steps.threads.outputs.count || '1' }}
 
       - uses: julia-actions/julia-processcoverage@v1
-        if: matrix.version == '1.11'
+        if: matrix.version == '1'
         with:
           directories: JuliaBUGS/src,JuliaBUGS/ext
 
       - uses: codecov/codecov-action@v7
+        if: matrix.version == '1'
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           flags: ${{ matrix.test_group }}
