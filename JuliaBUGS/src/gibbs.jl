@@ -286,7 +286,7 @@ struct GibbsState{E<:NamedTuple,C,T,G} <: AbstractGibbsState
 end
 
 function _gibbs_gradient_model(state, group, model, adtype)
-    if adtype isa ADTypes.AutoMooncake && model.evaluation_mode isa UseGraph
+    if Model._prep_takes_evaluation_env(adtype, model)
         cached = get(state.gradient_models, group, nothing)
         if cached !== nothing &&
             cached.adtype === adtype &&
