@@ -2,6 +2,10 @@
 
 ## 0.18.4
 
+### Bug Fixes
+
+- `step(x)` returned 0 at `x = 0`, where BUGS returns 1, so a count tested with `step(n - 1)` missed every `n = 1`.
+
 ### Improvements
 
 - Auto-marginalized log densities reserved room for up to a million cached entries on every evaluation, which cost about 50 MiB a call and hundreds of MiB a ForwardDiff gradient.
