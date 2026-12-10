@@ -140,4 +140,5 @@ end
 @testset "dgev accepts valid parameters" begin
     @test JuliaBUGS.BUGSPrimitives.dgev(0.0, 1.0, -0.2) ==
         GeneralizedExtremeValue(0.0, 1.0, -0.2)
+    @test_throws DomainError JuliaBUGS.BUGSPrimitives.dgev(0.0, -1.0, 0.2)
 end
