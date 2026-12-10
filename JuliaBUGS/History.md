@@ -10,9 +10,13 @@
 - `logfact(x)` now accepts non-integer arguments and arguments above 20, which threw (#581).
 - `dgev` no longer rejects valid parameters. A check unrelated to the support made the log density `-Inf` for some locations, such as every `μ` in `[0, 0.2]` for `dgev(μ, 1, -0.2)` (#583, closes #582).
 - `dgev` with a scale `σ ≤ 0` now gives a log density of `-Inf`, like other invalid parameters, instead of an error that stopped sampling (#586).
+- `Gibbs` now throws an `ArgumentError` for a `MetropolisHastings` proposal that is continuous on a discrete variable or discrete on a continuous one. Such a block was accepted and then never moved the variable, as with `RWMH([Normal(0, 1)])` on a Poisson count (#580).
 
 ### Improvements
 
+- A `Gibbs` block that mixes finite discrete variables with other parameters can use `AdvancedMH.MetropolisHastings`; it had to be split so the discrete part could be enumerated. `(mh_sampler, n)` in a sampler map takes `n` Metropolis transitions on a block per sweep (#580).
+- `Gibbs` with `AutoMooncake` in `UseGraph` mode prepares each block's gradient once per chain instead of twice per sweep (#580).
+- A discrete scalar updated by Metropolis-Hastings in `Gibbs` keeps its integer type; it became a `Float64` after a rejected proposal (#580).
 - Auto-marginalized log densities no longer reserve room for a million cached entries on every evaluation, which cost about 50 MiB a call and hundreds of MiB a ForwardDiff gradient (#571).
 - Recovering the marginalized discrete latents of a draw, and each `EnumeratedSampler` step, now sums out the rest of the model once instead of again for every latent. A draw takes milliseconds where it took seconds for the 101 latents of Eye Tracking and up to minutes for the 1929 of Cervix (#573).
 
