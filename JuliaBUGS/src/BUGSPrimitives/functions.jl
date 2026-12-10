@@ -55,10 +55,10 @@ end
 """
     logfact(x)
 
-Logarithm of the factorial of ``x``.
+Logarithm of the factorial of ``x``, computed as `loggamma(x + 1)` so it also works for non-integer and large ``x``.
 """
 function logfact(x)
-    return log(factorial(x))
+    return SpecialFunctions.loggamma(x + 1)
 end
 
 """
@@ -109,10 +109,10 @@ end
 """
     rank(v::AbstractVector, i::Integer)
 
-Return the rank of the ``i``-th element of ``\\mathbf{v}``.
+Return the rank of the ``i``-th element of ``\\mathbf{v}``, i.e. the number of elements of ``\\mathbf{v}`` that are less than or equal to ``v_i``.
 """
 function rank(v::AbstractVector, i::Integer)
-    return v[sortperm(v)[i]]
+    return count(<=(v[i]), v)
 end
 
 """
