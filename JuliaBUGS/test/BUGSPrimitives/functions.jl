@@ -18,3 +18,7 @@ end
     @test JuliaBUGS.BUGSPrimitives.logfact(0) ≈ 0.0 atol = 1e-12
     @test JuliaBUGS.BUGSPrimitives.logfact(30) ≈ sum(log, 1:30)
 end
+
+@testset "step(x)" begin
+    @test JuliaBUGS.BUGSPrimitives._step.([-1, 0, 1]) == [0, 1, 1]
+end
