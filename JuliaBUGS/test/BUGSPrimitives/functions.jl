@@ -14,6 +14,15 @@ end
     @test JuliaBUGS.BUGSPrimitives.logfact(30) ≈ sum(log, 1:30)
 end
 
+@testset "model code sees every exported primitive" begin
+    # A name that another `using` in JuliaBUGS also exports is undefined there.
+    primitives = filter(!=(:BUGSPrimitives), names(JuliaBUGS.BUGSPrimitives))
+    @test all(primitives) do name
+        isdefined(JuliaBUGS, name) &&
+            getfield(JuliaBUGS, name) === getfield(JuliaBUGS.BUGSPrimitives, name)
+    end
+end
+
 @testset "step(x)" begin
     @test JuliaBUGS.BUGSPrimitives._step.([-1, 0, 1]) == [0, 1, 1]
 end
