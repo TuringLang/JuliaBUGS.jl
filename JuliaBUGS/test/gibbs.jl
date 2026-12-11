@@ -781,7 +781,9 @@ using StatsBase: mode
             @test mean(exp.(log_σ_samples)) > 0.1 && mean(exp.(log_σ_samples)) < 3  # Wider range for σ
         end
 
-        @testset "Continuous blocks target their full conditionals" begin
+        @testset "Continuous blocks target their full conditionals: $adtype" for adtype in (
+            ADTypes.AutoForwardDiff(), ADTypes.AutoMooncake(; config=nothing)
+        )
             model_def = @bugs begin
                 x ~ Normal(0, 1)
                 y ~ Normal(x, 1)
@@ -791,7 +793,7 @@ using StatsBase: mode
             gibbs = Gibbs(
                 model,
                 OrderedDict(
-                    @varname(x) => (HMC(0.2, 5), ADTypes.AutoForwardDiff()),
+                    @varname(x) => (HMC(0.2, 5), adtype),
                     @varname(y) => RWMH([Normal(0, 0.8)]),
                 ),
             )
@@ -807,6 +809,82 @@ using StatsBase: mode
 
             @test mean(chain[:x]) ≈ 1 / 3 atol = 0.06
             @test mean(chain[:y]) ≈ 2 / 3 atol = 0.06
+        end
+
+        @testset "Graph-mode Mooncake preparation is reused across Gibbs sweeps" begin
+            model_def = @bugs begin
+                x ~ Normal(0, 1)
+                for i in 1:2
+                    n[i] ~ dpois(exp(x))
+                    y[i] ~ dnorm(n[i], 1)
+                end
+            end
+            model = compile(model_def, (; y=[2.0, 5.0]), (; x=0.0, n=[1, 4]))
+            adtype = ADTypes.AutoMooncake(; config=nothing)
+            x_block = [@varname(x)]
+            gibbs = Gibbs(
+                model,
+                OrderedDict(
+                    @varname(x) => (HMC(0.2, 5), adtype),
+                    @varname(n) => StaticMH([Poisson(2), Poisson(5)]),
+                ),
+            )
+            lmodel = AbstractMCMC.LogDensityModel(model)
+
+            _, state0 = AbstractMCMC.step(StableRNG(101), lmodel, gibbs)
+            _, other0 = AbstractMCMC.step(StableRNG(102), lmodel, gibbs)
+            @test isempty(state0.gradient_models)
+            @test state0.gradient_models !== other0.gradient_models
+
+            _, state1 = AbstractMCMC.step(StableRNG(101), lmodel, gibbs, state0)
+            @test haskey(state1.gradient_models, x_block)
+            cached_prep = state1.gradient_models[x_block].prep
+
+            _, state2 = AbstractMCMC.step(StableRNG(101), lmodel, gibbs, state1)
+            @test state2.gradient_models[x_block].prep === cached_prep
+
+            # Swapping evaluation_env on the reused preparation must match a fresh one.
+            updated_n = convert(typeof(state1.evaluation_env.n), [6, 1])
+            updated_env = merge(state1.evaluation_env, (; n=updated_n))
+            updated_cond = JuliaBUGS.BUGSModel(
+                state1.cached_conditioned_models[x_block]; evaluation_env=updated_env
+            )
+            reused = JuliaBUGS.BUGSModelWithGradient(adtype, cached_prep, updated_cond)
+            fresh = JuliaBUGS.BUGSModelWithGradient(updated_cond, adtype)
+            q = [0.75]
+            lp_reused, g_reused = LogDensityProblems.logdensity_and_gradient(reused, q)
+            lp_fresh, g_fresh = LogDensityProblems.logdensity_and_gradient(fresh, q)
+            @test lp_reused ≈ lp_fresh
+            @test g_reused ≈ g_fresh
+            @test g_reused[1] ≈ -q[1] + sum(updated_env.n) - 2 * exp(q[1])
+
+            # MH hands a scalar back as an integer when it accepts and as a float when
+            # it rejects; neither may change the types the preparation was built for.
+            scalar_def = @bugs begin
+                x ~ Normal(0, 1)
+                n ~ dpois(exp(x))
+                y ~ dnorm(n, 1)
+            end
+            scalar_model = compile(scalar_def, (; y=2.0), (; x=0.0, n=1))
+            scalar_gibbs = Gibbs(
+                scalar_model,
+                OrderedDict(
+                    @varname(x) => (HMC(0.2, 5), adtype),
+                    @varname(n) => StaticMH([Poisson(2)]),
+                ),
+            )
+            scalar_lmodel = AbstractMCMC.LogDensityModel(scalar_model)
+            rng = StableRNG(103)
+            _, state = AbstractMCMC.step(rng, scalar_lmodel, scalar_gibbs)
+            preps, n_values = Any[], Int[]
+            for _ in 1:30
+                _, state = AbstractMCMC.step(rng, scalar_lmodel, scalar_gibbs, state)
+                push!(preps, state.gradient_models[x_block].prep)
+                push!(n_values, state.evaluation_env.n)
+            end
+            @test all(prep -> prep === first(preps), preps)
+            # Both outcomes occurred: n moved on some sweeps and kept its value on others.
+            @test 1 < length(unique(n_values)) < length(n_values)
         end
 
         @testset "Finite discrete blocks use exact Gibbs updates" begin

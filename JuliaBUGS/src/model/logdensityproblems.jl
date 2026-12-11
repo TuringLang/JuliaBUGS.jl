@@ -226,11 +226,28 @@ end
 
 (g::_GeneratedLogDensity)(x, env) = g.f(env, x)
 
+# Whether a preparation reads `evaluation_env` at each call instead of capturing it, so
+# that it stays valid for a model whose environment holds new values of the same types.
+# Preparing, calling, and reusing a preparation must all agree on this.
+function _prep_takes_evaluation_env(adtype::ADTypes.AbstractADType, model::BUGSModel)
+    return adtype isa ADTypes.AutoMooncake && model.evaluation_mode isa UseGraph
+end
+
 function _prepare_logdensity_gradient(
     adtype::ADTypes.AbstractADType, model::BUGSModel, x::AbstractVector
 )
     if model.evaluation_mode isa UseGeneratedLogDensityFunction
         problem = _GeneratedLogDensity(model.log_density_computation_function)
+        return AbstractPPL.prepare(adtype, problem, x; context=(model.evaluation_env,))
+    elseif _prep_takes_evaluation_env(adtype, model)
+        # The graph stays fixed in a Gibbs block, but the other blocks change its inputs.
+        # Passing them straight to evaluation keeps the model's constructor out of AD.
+        problem = function (q, env)
+            _, log_densities = evaluate_with_values!!(
+                model, q, env; transformed=model.transformed
+            )
+            return log_densities.tempered_logjoint
+        end
         return AbstractPPL.prepare(adtype, problem, x; context=(model.evaluation_env,))
     elseif adtype isa ADTypes.AutoMooncake
         # Mooncake's forward-mode path currently treats AbstractPPL context
@@ -251,7 +268,12 @@ function LogDensityProblems.logdensity_and_gradient(
     model::BUGSModelWithGradient, x::AbstractVector
 )
     try
-        logp, grad = AbstractPPL.value_and_gradient!!(model.prep, x)
+        base = model.base_model
+        logp, grad = if _prep_takes_evaluation_env(model.adtype, base)
+            AbstractPPL.value_and_gradient!!(model.prep, x; context=(base.evaluation_env,))
+        else
+            AbstractPPL.value_and_gradient!!(model.prep, x)
+        end
         return (logp, copy(grad))
     catch e
         T = float(eltype(x))

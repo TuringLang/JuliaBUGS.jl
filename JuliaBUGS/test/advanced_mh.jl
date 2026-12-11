@@ -102,6 +102,105 @@ using JuliaBUGS: @model, EnumeratedSampler, Gibbs, gibbs_internal
         @test mean(x[y .== 1]) ≈ 0.9 atol = 0.03
     end
 
+    @testset "Joint MH block on mixed support" begin
+        model_def = @bugs begin
+            k ~ dbern(0.5)
+            n ~ dpois(1 + k)
+            y ~ dpois(n + 1)
+            b ~ Normal(k, 1)
+            w ~ Normal(b, 1)
+        end
+        model = compile(model_def, (; y=0, w=0.5), (; k=0, n=1, b=0.0))
+        block = JuliaBUGS.Model.model_parameters(model)
+        proposals = Dict(
+            @varname(k) => Bernoulli(0.5),
+            @varname(n) => Poisson(1),
+            @varname(b) => Normal(0.5, 1),
+        )
+        mh = StaticMH([proposals[v] for v in block])
+        sampler = Gibbs(model, OrderedDict(block => (mh, 3)))
+        # With only one block, a sweep is exactly three ordinary MH transitions.
+        plain = sample(
+            StableRNG(123),
+            model,
+            mh,
+            10;
+            thinning=3,
+            progress=false,
+            initial_params=JuliaBUGS.getparams(model),
+        )
+        repeated = sample(StableRNG(123), model, sampler, 10; progress=false)
+        @test [d.params for d in repeated] == [d.params for d in plain]
+        @test_throws ArgumentError Gibbs(model, OrderedDict(block => (mh, 0)))
+        draws = sample(
+            StableRNG(124), model, sampler, 12_000; discard_initial=500, progress=false
+        )
+        # y=0 tilts the Poisson mass by exp(-n), giving n|k,y ~ Pois((1+k)/e).
+        # w=0.5 is equidistant from both k values and leaves their odds unchanged.
+        pk = 1 / (1 + exp(1 - exp(-1)))
+        @test mean(d.params[@varname(k)] for d in draws) ≈ pk atol = 0.035
+        @test mean(d.params[@varname(n)] for d in draws) ≈ (1 + pk) / ℯ atol = 0.05
+        for k in 0:1
+            @test mean(d.params[@varname(b)] for d in draws if d.params[@varname(k)] == k) ≈
+                (k + 0.5) / 2 atol = 0.05
+        end
+        @test_throws ArgumentError Gibbs(model, OrderedDict(block => EnumeratedSampler()))
+        # Accepted and rejected proposals must leave the same value types behind.
+        @test all(
+            d -> d.params[@varname(k)] isa Int && d.params[@varname(n)] isa Int, draws
+        )
+
+        # A proposal that cannot reach a variable's support would never move it.
+        @test_throws r"continuous on the discrete variable k" Gibbs(
+            model, OrderedDict(block => RWMH(MvNormal(zeros(3), I)))
+        )
+        lattice_b = StaticMH([v == @varname(b) ? Poisson(1) : proposals[v] for v in block])
+        @test_throws r"discrete on the continuous variable b" Gibbs(
+            model, OrderedDict(block => lattice_b)
+        )
+        @test_throws r"positive integer `n`" Gibbs(model, OrderedDict(block => (mh, 2.0)))
+        @test_throws r"positive integer `n`" Gibbs(
+            model, OrderedDict(block => (RobustAdaptiveMetropolis(), 3))
+        )
+        # AdvancedMH would score the extra coordinate on candidates and bias the chain.
+        extra = StaticMH([[proposals[v] for v in block]; Normal()])
+        @test_throws r"has 4 coordinates" Gibbs(model, OrderedDict(block => extra))
+
+        # In generated mode a conditioned block can order its parameters differently from
+        # the parent. Gibbs must accept the order MH moves, and only that one.
+        @model function counts_and_means((; x, y), N)
+            for i in 1:N
+                x[i] ~ Poisson(1)
+                y[i] ~ Normal(x[i], 1)
+            end
+        end
+        generated = JuliaBUGS.set_evaluation_mode(
+            counts_and_means((;), 3), JuliaBUGS.UseGeneratedLogDensityFunction()
+        )
+        pair = [@varname(x[1]), @varname(y[3])]
+        others = OrderedDict{Any,Any}(
+            v => (AbstractPPL.getsym(v) === :x ? StaticMH([Poisson(1)]) : RWMH([Normal()]))
+            for v in setdiff(JuliaBUGS.Model.model_parameters(generated), pair)
+        )
+        accepted = 0
+        for pair_proposals in ([Poisson(1), Normal()], [Normal(), Poisson(1)])
+            sampler_map = merge(
+                OrderedDict{Any,Any}(pair => StaticMH(pair_proposals)), others
+            )
+            gibbs = try
+                Gibbs(generated, sampler_map)
+            catch e
+                e isa ArgumentError || rethrow()
+                continue
+            end
+            accepted += 1
+            draws = sample(StableRNG(125), generated, gibbs, 100; progress=false)
+            @test length(unique(d.params[@varname(x[1])] for d in draws)) > 1
+            @test length(unique(d.params[@varname(y[3])] for d in draws)) > 1
+        end
+        @test accepted == 1
+    end
+
     @testset "Gibbs retargets adaptive MH state" begin
         model_def = @bugs begin
             x ~ Normal(0, 1)
@@ -122,6 +221,8 @@ using JuliaBUGS: @model, EnumeratedSampler, Gibbs, gibbs_internal
 
         @test all(isfinite, chain[:x])
         @test all(isfinite, chain[:y])
+        repeated = Gibbs(model, (RWMH([Normal(0, 1)]), 2))
+        @test all(s -> s isa Tuple && last(s) == 2, values(repeated.sampler_map))
         ensemble = Ensemble(4, StretchProposal(MvNormal(zeros(2), I)))
         @test_throws ArgumentError Gibbs(
             model, OrderedDict([@varname(x), @varname(y)] => ensemble)
