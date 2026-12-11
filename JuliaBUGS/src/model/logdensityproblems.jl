@@ -241,8 +241,13 @@ function _prepare_logdensity_gradient(
         return AbstractPPL.prepare(adtype, problem, x; context=(model.evaluation_env,))
     elseif _prep_takes_evaluation_env(adtype, model)
         # The graph stays fixed in a Gibbs block, but the other blocks change its inputs.
-        problem =
-            (q, env) -> _logdensity_for_gradient(q, BUGSModel(model; evaluation_env=env))
+        # Passing them straight to evaluation keeps the model's constructor out of AD.
+        problem = function (q, env)
+            _, log_densities = evaluate_with_values!!(
+                model, q, env; transformed=model.transformed
+            )
+            return log_densities.tempered_logjoint
+        end
         return AbstractPPL.prepare(adtype, problem, x; context=(model.evaluation_env,))
     elseif adtype isa ADTypes.AutoMooncake
         # Mooncake's forward-mode path currently treats AbstractPPL context
