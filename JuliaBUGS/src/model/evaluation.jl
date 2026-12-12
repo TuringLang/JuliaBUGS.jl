@@ -643,13 +643,42 @@ function _precompute_minimal_cache_keys(
         label_to_pos[order[pos]] = pos
     end
 
+    # A continuous parameter is fixed in linked space. Its model-space value can
+    # still depend on discrete ancestors through a parameter-dependent bijector.
+    # Track those dependencies in graph order, including through other continuous
+    # parameters, so their downstream densities cannot reuse a different branch.
+    value_dependencies = [Int[] for _ in 1:n]
+    for node_label in 1:n
+        gd.is_stochastic_vals[node_label] || continue
+        if !is_observed[node_label] && gd.variable_types[node_label] == ModelParameter
+            if node_types[node_label] == :discrete_finite
+                push!(value_dependencies[node_label], node_label)
+            elseif node_types[node_label] == :continuous
+                dist = gd.node_function_vals[node_label](
+                    model.evaluation_env, gd.loop_vars_vals[node_label]
+                )
+                if !Base.issingletontype(typeof(Bijectors.bijector(dist)))
+                    for parent_label in stochastic_parents[node_label]
+                        union!(
+                            value_dependencies[node_label], value_dependencies[parent_label]
+                        )
+                    end
+                end
+            end
+        end
+    end
+
     # Compute last-use position for each unobserved discrete finite variable.
     # A variable is "live" until all stochastic nodes depending on it are processed.
     last_use_pos = Dict{Int,Int}()
     for node_label in 1:n
         if gd.is_stochastic_vals[node_label]
             node_pos = label_to_pos[node_label]
+            dependencies = Int[]
             for parent_label in stochastic_parents[node_label]
+                union!(dependencies, value_dependencies[parent_label])
+            end
+            for parent_label in dependencies
                 if node_types[parent_label] == :discrete_finite &&
                     !is_observed[parent_label] &&
                     gd.variable_types[parent_label] == ModelParameter
