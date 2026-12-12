@@ -840,6 +840,145 @@ using JuliaBUGS.Model:
         @test rel_err < 5e-5
     end
 
+    @testset "Continuous support depends on a marginalized latent" begin
+        model_def = @bugs begin
+            x ~ Categorical(p[1:2])
+            a ~ Uniform(lo[x], hi[x])
+            shifted = 2a
+            y ~ Normal(shifted, 1)
+        end
+        data = (p=[0.5, 0.5], lo=[0.0, 2.0], hi=[1.0, 5.0], y=1.5)
+        model = set_evaluation_mode(compile(model_def, data), UseAutoMarginalization())
+        # Enumerate joint densities in model space, then change variables once per branch.
+        branches = [
+            settrans(
+                set_evaluation_mode(compile(model_def, merge(data, (x=k,))), UseGraph()),
+                false,
+            ) for k in 1:2
+        ]
+        function branch_terms(theta)
+            return map(1:2) do k
+                dist = Uniform(data.lo[k], data.hi[k])
+                a, logjac = Bijectors.with_logabsdet_jacobian(
+                    Bijectors.inverse(Bijectors.bijector(dist)), theta
+                )
+                return Base.invokelatest(LogDensityProblems.logdensity, branches[k], [a]) +
+                       logjac
+            end
+        end
+        for theta in (-1.0, 0.3, 2.0)
+            expected = LogExpFunctions.logsumexp(branch_terms(theta))
+            actual = Base.invokelatest(LogDensityProblems.logdensity, model, [theta])
+            @test actual ≈ expected
+            ad_model = JuliaBUGS.BUGSModelWithGradient(model, AutoForwardDiff())
+            value, grad = Base.invokelatest(
+                LogDensityProblems.logdensity_and_gradient, ad_model, [theta]
+            )
+            eps = 1e-5
+            finite_difference =
+                (
+                    LogExpFunctions.logsumexp(branch_terms(theta + eps)) -
+                    LogExpFunctions.logsumexp(branch_terms(theta - eps))
+                ) / (2eps)
+            @test value ≈ expected
+            @test grad[1] ≈ finite_difference atol = 1e-7
+        end
+
+        #! format: off
+        JuliaBUGS.@model function support_model((; x, a, y), p, lo, hi)
+            x ~ Categorical(p[1:2])
+            a ~ Uniform(lo[x], hi[x])
+            shifted = 2a
+            y ~ Normal(shifted, 1)
+        end
+        #! format: on
+        macro_model = set_evaluation_mode(
+            support_model((y=data.y,), data.p, data.lo, data.hi), UseAutoMarginalization()
+        )
+        @test Base.invokelatest(LogDensityProblems.logdensity, macro_model, [0.3]) ≈
+            LogExpFunctions.logsumexp(branch_terms(0.3))
+
+        permuted_data = merge(
+            data, (p=reverse(data.p), lo=reverse(data.lo), hi=reverse(data.hi))
+        )
+        permuted = set_evaluation_mode(
+            compile(model_def, permuted_data), UseAutoMarginalization()
+        )
+        @test Base.invokelatest(LogDensityProblems.logdensity, permuted, [0.3]) ≈
+            Base.invokelatest(LogDensityProblems.logdensity, model, [0.3])
+
+        # The same frontier is used when recovering latents. Their continuous children
+        # must be reconstructed in the sampled branch, without changing linked parameters.
+        theta = 0.3
+        terms = branch_terms(theta)
+        expected = exp.(terms .- LogExpFunctions.logsumexp(terms))
+        env, _ = Base.invokelatest(AbstractPPL.evaluate!!, model, [theta])
+        rng = StableRNG(569)
+        counts = zeros(Int, 2)
+        for _ in 1:4000
+            recovered = Base.invokelatest(
+                forward_sample_generated_quantities!!, rng, model, env
+            )
+            counts[Int(recovered.x)] += 1
+            @test getparams(model, recovered) ≈ [theta]
+        end
+        @test counts ./ sum(counts) ≈ expected atol = 0.025
+    end
+
+    @testset "Transitive support dependencies and identity transforms" begin
+        model_def = @bugs begin
+            x ~ Categorical(p[1:2])
+            a ~ Uniform(lo[x], hi[x])
+            lower = 2a
+            b ~ Uniform(lower, lower + 1)
+            y ~ Normal(b, 1)
+        end
+        data = (p=[0.4, 0.6], lo=[0.0, 2.0], hi=[1.0, 5.0], y=1.5)
+        model = set_evaluation_mode(compile(model_def, data), UseAutoMarginalization())
+        theta = [0.3, -0.7]
+        terms = map(1:2) do k
+            da = Uniform(data.lo[k], data.hi[k])
+            a, ja = Bijectors.with_logabsdet_jacobian(
+                Bijectors.inverse(Bijectors.bijector(da)), theta[1]
+            )
+            db = Uniform(2a, 2a + 1)
+            b, jb = Bijectors.with_logabsdet_jacobian(
+                Bijectors.inverse(Bijectors.bijector(db)), theta[2]
+            )
+            branch = settrans(
+                set_evaluation_mode(compile(model_def, merge(data, (x=k,))), UseGraph()),
+                false,
+            )
+            return Base.invokelatest(LogDensityProblems.logdensity, branch, [a, b]) +
+                   ja +
+                   jb
+        end
+        @test Base.invokelatest(LogDensityProblems.logdensity, model, theta) ≈
+            LogExpFunctions.logsumexp(terms)
+
+        identity_def = @bugs begin
+            x ~ Categorical(p[1:2])
+            a ~ Normal(mu[x], 1)
+            y ~ Normal(a, 1)
+        end
+        identity_model = set_evaluation_mode(
+            compile(identity_def, (p=[0.4, 0.6], mu=[0.0, 2.0], y=1.5)),
+            UseAutoMarginalization(),
+        )
+        gd = identity_model.graph_evaluation_data
+        x_idx = findfirst(==(@varname(x)), gd.sorted_nodes)
+        y_idx = findfirst(==(@varname(y)), gd.sorted_nodes)
+        # A fixed linked Normal parameter has an identity transform, so its value no
+        # longer depends on x. Keep the existing compact frontier for this common case.
+        @test x_idx ∉ identity_model.marginalization_cache.minimal_cache_keys[y_idx]
+        expected =
+            LogExpFunctions.logsumexp([
+                log([0.4, 0.6][k]) + logpdf(Normal([0.0, 2.0][k], 1), 0.3) for k in 1:2
+            ]) + logpdf(Normal(0.3, 1), 1.5)
+        @test Base.invokelatest(LogDensityProblems.logdensity, identity_model, [0.3]) ≈
+            expected
+    end
+
     @testset "Log prior/likelihood split and tempering" begin
         simple_def = @bugs begin
             mu ~ Normal(0, 1)

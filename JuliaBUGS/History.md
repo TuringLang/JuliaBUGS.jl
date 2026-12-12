@@ -4,6 +4,7 @@
 
 ### Bug Fixes
 
+- Auto-marginalization keeps discrete dependencies in cache keys when a continuous parameter's support depends on a marginalized latent, correcting its density and latent recovery (#569).
 - `step(x)` now returns 1 at `x = 0`, as BUGS and JAGS define it. It returned 0, so a count tested with `step(n - 1)` missed every `n = 1`. Models whose `step` argument can be exactly zero give different results (#572).
 - `rank(v, i)` now returns the number of elements of `v` that are less than or equal to `v[i]`, as BUGS defines it. It returned the `i`-th smallest value, which is what `ranked` does (#581).
 - `rank` and `logdet` now work in `@bugs` models. LinearAlgebra exports both names too, so a model that called either one failed to compile (#586).
