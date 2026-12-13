@@ -564,11 +564,13 @@ end
     dgeom(θ)
 
 Returns an instance of [Geometric](https://juliastats.org/Distributions.jl/latest/univariate/#Distributions.Geometric) 
-with success probability `θ`.
+with success probability `θ`. `x` counts the failures before the first success.
 
 ```math
-p(x|θ) = (1 - θ)^{x-1} θ
+p(x|θ) = (1 - θ)^{x} θ
 ```
+
+where ``x \\in \\{0, 1, 2, \\ldots\\}``.
 """
 function dgeom(θ)
     return Geometric(θ)
