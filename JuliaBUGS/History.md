@@ -17,7 +17,7 @@
 
 - A `Gibbs` block that mixes finite discrete variables with other parameters can use `AdvancedMH.MetropolisHastings`; it had to be split so the discrete part could be enumerated. `(mh_sampler, n)` in a sampler map takes `n` Metropolis transitions on a block per sweep (#580).
 - `Gibbs` with `AutoMooncake` in `UseGraph` mode prepares each block's gradient once per chain instead of twice per sweep (#580).
-- A discrete scalar updated by Metropolis-Hastings in `Gibbs` keeps its integer type; it became a `Float64` after a rejected proposal (#580).
+- When `Gibbs` rejects a Metropolis-Hastings proposal, it preserves the last accepted count and its integer type. Previously, converting the count to `Float64` could round values above `2^53` (#580).
 - Auto-marginalized log densities no longer reserve room for a million cached entries on every evaluation, which cost about 50 MiB a call and hundreds of MiB a ForwardDiff gradient (#571).
 - Recovering the marginalized discrete latents of a draw, and each `EnumeratedSampler` step, now sums out the rest of the model once instead of again for every latent. A draw takes milliseconds where it took seconds for the 101 latents of Eye Tracking and up to minutes for the 1929 of Cervix (#573).
 

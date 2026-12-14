@@ -10,8 +10,19 @@ function gibbs_internal(
     transition, state = _step_gibbs_component_after_initialization(
         rng, logdensitymodel, sampler, state; initial_params=getparams(cond_model)
     )
+    any_accepted = transition.accepted
     for _ in 2:steps
         transition, state = AbstractMCMC.step(rng, logdensitymodel, sampler, state)
+        any_accepted |= transition.accepted
+    end
+
+    # Until the first acceptance, MH holds the Float64 vector from getparams, which
+    # may have rounded integer counts. Later rejections retain the last accepted params.
+    if !any_accepted
+        env = Model.smart_copy_evaluation_env(
+            cond_model.evaluation_env, cond_model.mutable_symbols
+        )
+        return env, state
     end
 
     params = transition.params isa AbstractArray ? transition.params : [transition.params]

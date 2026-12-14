@@ -858,8 +858,7 @@ using StatsBase: mode
             @test g_reused ≈ g_fresh
             @test g_reused[1] ≈ -q[1] + sum(updated_env.n) - 2 * exp(q[1])
 
-            # MH hands a scalar back as an integer when it accepts and as a float when
-            # it rejects; neither may change the types the preparation was built for.
+            # Accepting or rejecting a count must leave the gradient preparation reusable.
             scalar_def = @bugs begin
                 x ~ Normal(0, 1)
                 n ~ dpois(exp(x))

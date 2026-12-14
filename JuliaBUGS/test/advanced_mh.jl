@@ -48,6 +48,30 @@ using JuliaBUGS: @model, EnumeratedSampler, Gibbs, gibbs_internal
         @test next_state.params == JuliaBUGS.getparams(model, next_env)
     end
 
+    @testset "Rejected MH steps preserve the last accepted count" begin
+        model_def = @bugs begin
+            n ~ dpois(1)
+            y ~ Normal(n, 0.01)
+        end
+        mh = StaticMH([Poisson(1)])
+        # This seed proposes 2 then 1. Only a proposal matching y is accepted.
+        large = 2^53 + 1
+        for (initial, y, sampler, expected) in (
+            (Int32(0), 0.0, mh, Int32(0)),
+            (large, Float64(large), (mh, 2), large),
+            (0, 2.0, (mh, 2), 2),
+        )
+            model = compile(model_def, (; y), (; n=initial))
+            gibbs = Gibbs(model, sampler)
+            lmodel = AbstractMCMC.LogDensityModel(model)
+            rng = StableRNG(2)
+            _, state = AbstractMCMC.step(rng, lmodel, gibbs)
+            env, state = AbstractMCMC.step(rng, lmodel, gibbs, state)
+            @test !only(values(state.sub_states)).accepted
+            @test env.n === expected
+        end
+    end
+
     @testset "StaticMH supports discrete parameters" begin
         model_def = @bugs begin
             k ~ Categorical(prior)

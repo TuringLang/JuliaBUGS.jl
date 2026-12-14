@@ -312,10 +312,8 @@ function _gibbs_gradient_model(state, group, model, adtype)
     return BUGSModelWithGradient(model, adtype)
 end
 
-# A block written back from a flat vector takes that vector's element type, which for
-# Metropolis-Hastings differs between an accepted and a rejected proposal. Keeping the
-# type each scalar had keeps the environment's type, and so the preparations cached for
-# the other blocks, the same from sweep to sweep.
+# A mixed MH proposal can promote integer counts to floats in the flat vector.
+# Restore scalar types when exact so other blocks can reuse their gradient preparations.
 function _keep_scalar_types(
     evaluation_env::NamedTuple{names}, previous::NamedTuple{names}
 ) where {names}
