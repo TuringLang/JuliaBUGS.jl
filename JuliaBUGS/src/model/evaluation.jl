@@ -197,7 +197,8 @@ end
 """
     evaluate_with_values!!(
         model::BUGSModel, 
-        flattened_values::AbstractVector; 
+        flattened_values::AbstractVector,
+        base_env::NamedTuple=model.evaluation_env; 
         temperature=1.0,
         transformed=true
     )
@@ -207,6 +208,7 @@ Evaluate model with the given parameter values.
 # Arguments
 - `model`: The BUGSModel to evaluate
 - `flattened_values`: Vector of parameter values (in transformed or untransformed space)
+- `base_env`: Values of the other variables, which are copied before writing (default `model.evaluation_env`)
 - `temperature`: Temperature for tempering the likelihood (default 1.0)
 - `transformed`: Whether the input values are in transformed space (default true)
 
@@ -215,7 +217,11 @@ Evaluate model with the given parameter values.
 - `(logprior, loglikelihood, tempered_logjoint)`: NamedTuple of log densities
 """
 function evaluate_with_values!!(
-    model::BUGSModel, flattened_values::AbstractVector; temperature=1.0, transformed=true
+    model::BUGSModel,
+    flattened_values::AbstractVector,
+    base_env::NamedTuple=model.evaluation_env;
+    temperature=1.0,
+    transformed=true,
 )
     var_lengths = if transformed
         model.transformed_var_lengths
@@ -223,7 +229,7 @@ function evaluate_with_values!!(
         model.untransformed_var_lengths
     end
 
-    evaluation_env = smart_copy_evaluation_env(model.evaluation_env, model.mutable_symbols)
+    evaluation_env = smart_copy_evaluation_env(base_env, model.mutable_symbols)
     current_idx = 1
     logprior, loglikelihood = 0.0, 0.0
     for (i, vn) in enumerate(model.graph_evaluation_data.sorted_nodes)
