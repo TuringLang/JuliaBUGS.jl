@@ -444,11 +444,11 @@ function _backward_sample_recursive!!(
 
         if gd.variable_types[current_idx] == GeneratedQuantity ||
             gd.variable_types[current_idx] == FixedParameter
-            # Generated quantities are forward-sampled separately; skip here.
+            continue
         elseif !gd.is_stochastic_vals[current_idx]
             env = BangBang.setindex!!(env, node_function(env, loop_vars), current_vn)
         elseif gd.is_observed_vals[current_idx]
-            # Observed value is already in the environment.
+            continue
         elseif mc.node_types[current_idx] == :discrete_finite
             # Sample this latent from p(z_i = v | z_{<i}, θ, y), with z_{>i} marginalized.
             dist = node_function(env, loop_vars)
@@ -466,15 +466,12 @@ function _backward_sample_recursive!!(
                     memo,
                     minimal_keys,
                 )
-                # Keep the full branch weight: downstream prior and likelihood terms may
-                # both depend on this candidate value.
                 log_weights[k] = logpdf(dist, val) + branch_prior + branch_lik
             end
             weights = exp.(log_weights .- LogExpFunctions.logsumexp(log_weights))
             sampled = possible_values[rand(rng, Distributions.Categorical(weights))]
             env = BangBang.setindex!!(env, sampled, current_vn)
         else
-            # Continuous (or discrete-infinite) parameter: set its value from the vector.
             dist = node_function(env, loop_vars)
             b_inv = Bijectors.inverse(Bijectors.bijector(dist))
             len = var_lengths[current_vn]
@@ -749,12 +746,9 @@ mutable struct MarginalizationBranch
     const vn::VarName
     const dist::Any
     const values::Any
-    # Where each value's walk starts.
     const next_pos::Int
-    # How many of the walked nodes whose results are not stored yet belong to this walk or
-    # to one waiting further out.
+    # Pending nodes that belong to this walk or to one waiting further out.
     const waiting::Int
-    # The value being walked, and each walked value's log prior and log likelihood.
     i::Int
     log_priors::Any
     log_liks::Any
@@ -786,12 +780,11 @@ function _marginalize_recursive(
     gd = model.graph_evaluation_data
     mc = model.marginalization_cache
 
-    # Each walked node's memo key, and the term it adds: none (0), to the log prior (1) or
-    # to the log likelihood (2). A node's result is known once the rest of its walk is.
+    # Walked nodes whose results wait for the rest of their walk. A node adds nothing (0),
+    # to the log prior (1) or to the log likelihood (2).
     keys = Tuple{Int,Tuple}[]
     kinds = Int8[]
     terms = T[]
-    # The walks waiting at a discrete finite node, outermost first.
     branches = MarginalizationBranch[]
     pos = 1
 
@@ -802,8 +795,6 @@ function _marginalize_recursive(
             current_idx = remaining_indices[pos]
             current_vn = gd.sorted_nodes[current_idx]
 
-            # Memo key: (node index, frontier values)
-            # Frontier indices are deterministic given current_idx, so only values needed
             frontier_indices = get(minimal_keys, current_idx, Int[])
             frontier_values = if isempty(frontier_indices)
                 ()
@@ -825,18 +816,12 @@ function _marginalize_recursive(
 
             if gd.variable_types[current_idx] == GeneratedQuantity ||
                 gd.variable_types[current_idx] == FixedParameter
-                # Generated quantities are outside the target closure, so the
-                # generated-quantity block integrates/sums to one and factors out of the
-                # marginalized target p(θ, y). Skip it entirely: don't read the parameter
-                # vector (it has no slot there) and don't marginalize it. Fixed parameters
-                # keep their value in `env`; generated quantities are recovered later by
-                # forward sampling.
+                # Generated quantities sum to one and factor out of p(θ, y).
                 push!(keys, memo_key)
                 push!(kinds, 0)
                 push!(terms, zero(T))
 
             elseif !gd.is_stochastic_vals[current_idx]
-                # Deterministic node: compute value and continue
                 value = node_function(env, loop_vars)
                 env = BangBang.setindex!!(env, value, current_vn)
                 push!(keys, memo_key)
@@ -844,7 +829,6 @@ function _marginalize_recursive(
                 push!(terms, zero(T))
 
             elseif gd.is_observed_vals[current_idx]
-                # Observed stochastic node: add to likelihood
                 dist = node_function(env, loop_vars)
                 obs_value = AbstractPPL.getvalue(env, current_vn)
                 obs_logp = logpdf(dist, obs_value)
@@ -854,8 +838,6 @@ function _marginalize_recursive(
                 push!(terms, obs_logp)
 
             elseif mc.node_types[current_idx] == :discrete_finite
-                # Discrete finite unobserved: marginalize by enumerating all values. This
-                # walk waits while the remaining nodes are walked for each value in turn.
                 dist = node_function(env, loop_vars)
                 possible_values = _enumerate_discrete_values(dist)
                 push!(
@@ -879,7 +861,6 @@ function _marginalize_recursive(
                 break
 
             else
-                # Continuous or discrete-infinite unobserved: read from parameter vector
                 dist = node_function(env, loop_vars)
                 bijector = Bijectors.bijector(dist)
 
@@ -903,8 +884,7 @@ function _marginalize_recursive(
         end
         branched && continue
 
-        # A walk ended, at the last node or at a stored result. Store what its nodes add
-        # to that, then hand the result to the walk waiting for it.
+        # The walk ended. Store its nodes' results, then hand the last to the waiting walk.
         while true
             waiting = isempty(branches) ? 0 : last(branches).waiting
             while length(keys) > waiting
@@ -921,7 +901,6 @@ function _marginalize_recursive(
             branch = last(branches)
             val_logp = logpdf(branch.dist, branch.values[branch.i])
             val_logp = isnan(val_logp) ? -Inf : val_logp
-            # log P(z=val, rest_prior)
             total_prior = val_logp + rest[1]
             # Lazy allocation for type stability with AD
             if branch.log_priors === nothing
@@ -940,13 +919,8 @@ function _marginalize_recursive(
             end
             pop!(branches)
 
-            # Marginalize: sum over all discrete values
-            # log_prior_marg = log Σ_z P(z, rest_prior)
-            # log_joint_marg = log Σ_z P(z, rest_prior, data)
             log_prior_marg = LogExpFunctions.logsumexp(branch.log_priors)
             log_joint_marg = LogExpFunctions.logsumexp(branch.log_priors .+ branch.log_liks)
-
-            # log_lik = log P(data | params) = log_joint - log_prior
             log_lik_marg =
                 isfinite(log_prior_marg) ? log_joint_marg - log_prior_marg : log_joint_marg
             rest = convert(Tuple{T,T}, (log_prior_marg, log_lik_marg))
