@@ -1,5 +1,11 @@
 # JuliaBUGS Changelog
 
+## 0.18.5
+
+### Bug Fixes
+
+- Auto-marginalization no longer overflows the stack on large models. A log density, its gradient, and latent recovery made one nested call for every node, so Cervix, with 10114 nodes, needed `ulimit -s` raised far above the default (#584, closes #558).
+
 ## 0.18.4
 
 ### Bug Fixes
