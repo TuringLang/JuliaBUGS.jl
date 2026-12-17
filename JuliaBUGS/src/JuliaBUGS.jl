@@ -33,8 +33,9 @@ export @of
 include("BUGSPrimitives/BUGSPrimitives.jl")
 using .BUGSPrimitives
 # Model code runs in this module, so `censored` there has the BUGS `C()` meaning rather
-# than that of `Distributions.censored`.
-using .BUGSPrimitives: censored
+# than that of `Distributions.censored`. `rank` and `logdet` are also exported by
+# LinearAlgebra, which leaves them undefined here unless they are imported by name.
+using .BUGSPrimitives: censored, rank, logdet
 
 include("parser/Parser.jl")
 using .Parser
