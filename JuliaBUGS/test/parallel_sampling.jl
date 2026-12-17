@@ -119,3 +119,30 @@
         end
     end
 end
+
+@testset "Concurrent generated log densities on a shared model" begin
+    model_def = @bugs begin
+        for i in 1:N
+            mu[i] ~ dnorm(0, 1)
+            m[i] = 2 * mu[i] + s
+            y[i] ~ dnorm(m[i], 1)
+        end
+        s = sum(mu[1:N])
+    end
+    rng = StableRNG(41)
+    N = 128
+    model = compile(model_def, (; N, y=randn(rng, N)), (; mu=zeros(N)))
+    generated = JuliaBUGS.set_evaluation_mode(
+        model, JuliaBUGS.UseGeneratedLogDensityFunction()
+    )
+    @test generated.evaluation_mode isa JuliaBUGS.UseGeneratedLogDensityFunction
+    points = [randn(rng, N) for _ in 1:512]
+    density(x) = LogDensityProblems.logdensity(generated, x)
+    expected = map(density, points)
+    actual = similar(expected)
+    Threads.@threads for i in eachindex(points)
+        actual[i] = density(points[i])
+    end
+    @test actual == expected
+    @test JuliaBUGS.getparams(model) == zeros(N)
+end

@@ -129,12 +129,15 @@ end
     graph_params = JuliaBUGS.getparams(graph)
     generated_params = JuliaBUGS.getparams(generated)
     roundtrip_params = JuliaBUGS.getparams(roundtrip)
+    original_x = copy(model.evaluation_env.x)
     for shift in (0.0, 0.1)
         @test LogDensityProblems.logdensity(generated, generated_params .+ shift) ≈
             LogDensityProblems.logdensity(graph, graph_params .+ shift)
         @test LogDensityProblems.logdensity(roundtrip, roundtrip_params .+ shift) ≈
             LogDensityProblems.logdensity(graph, graph_params .+ shift)
     end
+    @test JuliaBUGS.getparams(model) == graph_params
+    @test model.evaluation_env.x == original_x
 
     ast = model_def.model_def
     env = JuliaBUGS.semantic_analysis(ast, data)
@@ -152,6 +155,47 @@ end
             reconstructed, dependency_graph, env, stmt_ids, var_to_stmt_id, id_to_stmt
         ),
     )
+end
+
+@testset "generated writes preserve evaluation precision" begin
+    @testset "integer deterministic buffer accepts floats and duals" begin
+        integer_or_parameter(x) = x > 0 ? x : 0
+        JuliaBUGS.@bugs_primitive integer_or_parameter
+        model_def = @bugs begin
+            theta ~ dnorm(0, 1)
+            a[1] = 2
+            a[2] = integer_or_parameter(theta)
+            y ~ dnorm(a[1] + a[2], 1)
+        end
+        model = compile(model_def, (; y=3.5), (; theta=0.0))
+        generated = JuliaBUGS.set_evaluation_mode(
+            model, JuliaBUGS.UseGeneratedLogDensityFunction()
+        )
+        @test generated.evaluation_mode isa JuliaBUGS.UseGeneratedLogDensityFunction
+        density(x) = Base.invokelatest(LogDensityProblems.logdensity, generated, x)
+        @test eltype(model.evaluation_env.a) === Int
+        @test density([0.25]) ≈ -log(2π) - (0.25^2 + 1.25^2) / 2
+        @test ForwardDiff.gradient(density, [0.25]) ≈ [1.0]
+        @test model.evaluation_env.a == [2, 0]
+    end
+
+    @testset "BigFloat parameter and deterministic writes" begin
+        model_def = @bugs begin
+            x[1] ~ dnorm(0, 1)
+            a[1] = (x[1] - 1.0) * 1.0e30
+            y ~ dnorm(a[1], 1)
+        end
+        model = compile(model_def, (; y=0.0), (; x=[1.0]))
+        generated = JuliaBUGS.set_evaluation_mode(
+            model, JuliaBUGS.UseGeneratedLogDensityFunction()
+        )
+        @test generated.evaluation_mode isa JuliaBUGS.UseGeneratedLogDensityFunction
+        x = BigFloat[1 + big"1e-30"]
+        expected = LogDensityProblems.logdensity(model, x)
+        actual = LogDensityProblems.logdensity(generated, x)
+        @test actual isa BigFloat
+        @test actual ≈ expected rtol = 1e-40
+    end
 end
 
 @testset "state-space models (SSM) transformation" begin

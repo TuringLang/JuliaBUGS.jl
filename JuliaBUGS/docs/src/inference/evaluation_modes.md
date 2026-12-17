@@ -71,6 +71,8 @@ model = normal_model(data)
 model = JuliaBUGS.set_evaluation_mode(model, JuliaBUGS.UseGeneratedLogDensityFunction())
 ```
 
+`logdensity` does not modify the model, so calls on the same model can run concurrently.
+
 Use with Mooncake or another mutation-supporting backend for AD:
 
 ```julia

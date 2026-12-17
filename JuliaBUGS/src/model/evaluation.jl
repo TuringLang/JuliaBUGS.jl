@@ -197,7 +197,8 @@ end
 """
     evaluate_with_values!!(
         model::BUGSModel, 
-        flattened_values::AbstractVector; 
+        flattened_values::AbstractVector,
+        base_env::NamedTuple=model.evaluation_env; 
         temperature=1.0,
         transformed=true
     )
@@ -207,6 +208,7 @@ Evaluate model with the given parameter values.
 # Arguments
 - `model`: The BUGSModel to evaluate
 - `flattened_values`: Vector of parameter values (in transformed or untransformed space)
+- `base_env`: Values of the other variables, which are copied before writing (default `model.evaluation_env`)
 - `temperature`: Temperature for tempering the likelihood (default 1.0)
 - `transformed`: Whether the input values are in transformed space (default true)
 
@@ -215,7 +217,11 @@ Evaluate model with the given parameter values.
 - `(logprior, loglikelihood, tempered_logjoint)`: NamedTuple of log densities
 """
 function evaluate_with_values!!(
-    model::BUGSModel, flattened_values::AbstractVector; temperature=1.0, transformed=true
+    model::BUGSModel,
+    flattened_values::AbstractVector,
+    base_env::NamedTuple=model.evaluation_env;
+    temperature=1.0,
+    transformed=true,
 )
     var_lengths = if transformed
         model.transformed_var_lengths
@@ -223,7 +229,7 @@ function evaluate_with_values!!(
         model.untransformed_var_lengths
     end
 
-    evaluation_env = smart_copy_evaluation_env(model.evaluation_env, model.mutable_symbols)
+    evaluation_env = smart_copy_evaluation_env(base_env, model.mutable_symbols)
     current_idx = 1
     logprior, loglikelihood = 0.0, 0.0
     for (i, vn) in enumerate(model.graph_evaluation_data.sorted_nodes)
@@ -400,6 +406,10 @@ function _sample_discrete_latents!!(
     (mc === nothing || mc.n_discrete_finite == 0) && return evaluation_env
     # Continuous parameters in the order/offsets expected by `_marginalize_recursive`.
     param_values = getparams(model, evaluation_env)
+    # A memo key holds the values of every earlier latent the rest of the graph depends on,
+    # so one memo serves all the latents of a draw, as it serves every branch of a log
+    # density evaluation.
+    memo = Dict{Tuple{Int,Tuple},Tuple{Float64,Float64}}()
     return _backward_sample_recursive!!(
         rng,
         model,
@@ -409,6 +419,7 @@ function _sample_discrete_latents!!(
         mc.param_offsets,
         mc.param_lengths,
         mc.minimal_cache_keys,
+        memo,
     )
 end
 
@@ -421,6 +432,7 @@ function _backward_sample_recursive!!(
     param_offsets::Dict{<:VarName,Int},
     var_lengths::Dict{<:VarName,Int},
     minimal_keys::Dict{Int,Vector{Int}},
+    memo::Dict{Tuple{Int,Tuple},Tuple{Float64,Float64}},
 )
     for (pos, current_idx) in enumerate(remaining_indices)
         env = _backward_sample_node!!(
@@ -433,6 +445,7 @@ function _backward_sample_recursive!!(
             param_offsets,
             var_lengths,
             minimal_keys,
+            memo,
         )
     end
     return env
@@ -448,6 +461,7 @@ function _backward_sample_node!!(
     param_offsets::Dict{<:VarName,Int},
     var_lengths::Dict{<:VarName,Int},
     minimal_keys::Dict{Int,Vector{Int}},
+    memo::Dict{Tuple{Int,Tuple},Tuple{Float64,Float64}},
 )
     gd = model.graph_evaluation_data
     mc = model.marginalization_cache
@@ -470,7 +484,6 @@ function _backward_sample_node!!(
         log_weights = Vector{Float64}(undef, length(possible_values))
         for (k, val) in enumerate(possible_values)
             branch_env = BangBang.setindex!!(env, val, current_vn)
-            memo = Dict{Tuple{Int,Tuple},Tuple{Float64,Float64}}()
             branch_prior, branch_lik = _marginalize_recursive(
                 model,
                 branch_env,
@@ -942,17 +955,9 @@ function evaluate_with_marginalization_values!!(
         )
     end
 
-    # Initialize memoization cache with size hint
     # Use element type of parameter vector for AD compatibility (Float64 or Dual)
     T = eltype(flattened_values)
-    n_nodes = length(model.graph_evaluation_data.sorted_nodes)
-    expected_entries = if mc.n_discrete_finite > 20
-        1_000_000
-    else
-        min((1 << mc.n_discrete_finite) * n_nodes, 1_000_000)
-    end
     memo = Dict{Tuple{Int,Tuple},Tuple{T,T}}()
-    sizehint!(memo, expected_entries)
 
     evaluation_env = _evaluate_continuous_model_parameters_with_values!!(
         model, flattened_values; transformed=model.transformed
