@@ -1,5 +1,11 @@
 # JuliaBUGS Changelog
 
+## 0.18.5
+
+### Bug Fixes
+
+- `initialize!` now accepts `Bool` values, so a draw from `rand(model)` can be used to initialize a model with `dbern`. It threw a `MethodError` (closes #593).
+
 ## 0.18.4
 
 ### Bug Fixes
