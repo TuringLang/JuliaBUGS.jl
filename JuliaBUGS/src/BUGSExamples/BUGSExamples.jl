@@ -1,8 +1,14 @@
 module BUGSExamples
 
-using JuliaBUGS: JuliaBUGS, @bugs, BUGSModelDef
+using JuliaBUGS: JuliaBUGS
 using JSON
 
+"""
+    Example
+
+One BUGS example.
+`original_syntax_program` is the program in BUGS syntax, and `model_def` is that program parsed, with dotted names such as `alpha.c` kept.
+"""
 struct Example{DNT <: NamedTuple, INT <: NamedTuple, INT2 <: NamedTuple, RNT}
     name::String
     model_def::Expr
@@ -13,8 +19,9 @@ struct Example{DNT <: NamedTuple, INT <: NamedTuple, INT2 <: NamedTuple, RNT}
     reference_results::RNT
 end
 
-function Example(name, model_def::BUGSModelDef, rest...)
-    return Example(name, model_def.model_def, rest...)
+function Example(name, program::AbstractString, rest...)
+    model_def = JuliaBUGS.Parser._bugs_string_input(String(program), false)
+    return Example(name, model_def, String(program), rest...)
 end
 
 include("./Volume_1/01_Rats.jl")

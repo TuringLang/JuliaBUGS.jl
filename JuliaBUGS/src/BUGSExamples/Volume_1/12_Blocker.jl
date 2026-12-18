@@ -1,20 +1,5 @@
 name = "Blockers: random effects meta-analysis of clinical trials"
 
-model_def = @bugs begin
-    for i in 1:Num
-        rc[i] ~ dbin(pc[i], nc[i])
-        rt[i] ~ dbin(pt[i], nt[i])
-        pc[i] = logistic(mu[i])
-        pt[i] = logistic(mu[i] + delta[i])
-        mu[i] ~ dnorm(0.0, 1.0e-5)
-        delta[i] ~ dnorm(d, tau)
-    end
-    d ~ dnorm(0.0, 1.0e-6)
-    tau ~ dgamma(0.001, 0.001)
-    var"delta.new" ~ dnorm(d, tau)
-    sigma = 1 / sqrt(tau)
-end
-
 original = """
 model {
     for( i in 1 : Num ) {
@@ -62,4 +47,4 @@ inits_alternative = (
 reference_results = nothing
 
 blockers = Example(
-    name, model_def, original, data, inits, inits_alternative, reference_results)
+    name, original, data, inits, inits_alternative, reference_results)

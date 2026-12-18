@@ -1,22 +1,5 @@
 name = "Hearts: a mixture model for count data"
 
-model_def = @bugs begin
-    for i in 1:N
-        y[i] ~ dbin(P[state1[i]], t[i])
-        state[i] ~ dbern(theta)
-        state1[i] = state[i] + 1
-        t[i] = x[i] + y[i]
-        prop[i] = P[state1[i]]
-    end
-    P[1] = p
-    P[2] = 0
-    p = logistic(alpha)
-    alpha ~ dnorm(0, 1.0E-4)
-    beta = exp(alpha)
-    theta = logistic(delta)
-    delta ~ dnorm(0, 1.0E-4)
-end
-
 original = """
 model
 {
@@ -51,4 +34,4 @@ reference_results = (
 )
 
 hearts = Example(
-    name, model_def, original, data, inits, inits_alternative, reference_results)
+    name, original, data, inits, inits_alternative, reference_results)

@@ -1,43 +1,5 @@
 name = "LeukFr: Cox regression with random effects"
 
-model_def = @bugs begin # Set up data
-    for i in 1:N
-        for j in 1:T
-            # risk set = 1 if obs.t >= t
-            Y[i, j] = step(var"obs.t"[i] - t[j] + eps)
-
-            # counting process jump = 1 if obs.t in [ t[j], t[j+1] )
-            # i.e. if t[j] <= obs.t < t[j+1]
-            dN[i, j] = Y[i, j] * step(t[j + 1] - var"obs.t"[i] - eps) * fail[i]
-        end
-    end
-
-    # Model
-    for j in 1:T
-        for i in 1:N
-            dN[i, j] ~ dpois(Idt[i, j])
-            Idt[i, j] = Y[i, j] * exp(beta * Z[i] + b[pair[i]]) * dL0[j]
-        end
-        dL0[j] ~ dgamma(mu[j], c)
-        mu[j] = var"dL0.star"[j] * c # prior mean hazard
-
-        # Survivor function = exp(-Integral{l0(u)du})^exp(beta * z)
-        var"S.treat"[j] = pow(exp(-sum(dL0[1:j])), exp(beta * -0.5))
-        var"S.placebo"[j] = pow(exp(-sum(dL0[1:j])), exp(beta * 0.5))
-    end
-    for k in 1:Npairs
-        b[k] ~ dnorm(0.0, tau)
-    end
-    tau ~ dgamma(0.001, 0.001)
-    sigma = sqrt(1 / tau)
-    c = 0.001
-    r = 0.1
-    for j in 1:T
-        var"dL0.star"[j] = r * (t[j + 1] - t[j])
-    end
-    beta ~ dnorm(0.0, 0.000001)
-end
-
 original = """
 model {
     # Set up data
@@ -122,4 +84,4 @@ inits_alternative = (
 reference_results = nothing
 
 leukfr = Example(
-    name, model_def, original, data, inits, inits_alternative, reference_results)
+    name, original, data, inits, inits_alternative, reference_results)
