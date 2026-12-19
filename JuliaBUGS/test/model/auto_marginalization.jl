@@ -956,6 +956,38 @@ using JuliaBUGS.Model:
         end
     end
 
+    @testset "The call stack does not grow with the model" begin
+        chain_def = @bugs begin
+            mu ~ dnorm(0, 1)
+            for i in 1:N
+                z[i] ~ dbern(0.5)
+                a[i, 1] = mu + z[i]
+                for j in 2:J
+                    a[i, j] = a[i, j - 1] * 1
+                end
+                y[i] ~ dnorm(a[i, J], 1)
+            end
+        end
+        N, J = 2000, 3
+        y_obs = collect(range(-1, 2; length=N))
+        model = compile(chain_def, (N=N, J=J, y=y_obs))
+        model = set_evaluation_mode(settrans(model, true), UseAutoMarginalization())
+
+        mu = 0.4
+        expected =
+            logpdf(Normal(0, 1), mu) + sum(
+                log(0.5 * pdf(Normal(mu, 1), y) + 0.5 * pdf(Normal(mu + 1, 1), y)) for
+                y in y_obs
+            )
+        # A call for each of the 10001 nodes needed 16 MiB of stack.
+        in_small_task(f) = fetch(schedule(Task(() -> Base.invokelatest(f), 2^20)))
+        @test in_small_task(() -> LogDensityProblems.logdensity(model, [mu])) ≈ expected
+        recovered = in_small_task() do
+            forward_sample_generated_quantities!!(StableRNG(1), model)
+        end
+        @test all(in((0, 1)), recovered.z)
+    end
+
     @testset "ReverseDiff gradient compatibility" begin
         # Verify auto-marginalization works with ReverseDiff backend
         mixture_def = @bugs begin
