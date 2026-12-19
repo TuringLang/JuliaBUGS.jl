@@ -1,15 +1,5 @@
 name = "Pumps: conjugate gamma-Poisson hierarchical model"
 
-model_def = @bugs begin
-    for i in 1:N
-        theta[i] ~ dgamma(alpha, beta)
-        lambda[i] = theta[i] * t[i]
-        x[i] ~ dpois(lambda[i])
-    end
-    alpha ~ dexp(1)
-    beta ~ dgamma(0.1, 1.0)
-end
-
 original = """
 model{
     for (i in 1 : N) {
@@ -34,4 +24,4 @@ inits_alternative = (alpha = 10, beta = 10)
 reference_results = nothing
 
 pumps = Example(
-    name, model_def, original, data, inits, inits_alternative, reference_results)
+    name, original, data, inits, inits_alternative, reference_results)

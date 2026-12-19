@@ -1,18 +1,5 @@
 name = "Beetles: choice of link function"
 
-model_def = @bugs begin
-    for i in 1:N
-        r[i] ~ dbin(p[i], n[i])
-        p[i] = logistic(var"alpha.star" + beta * (x[i] - mean(x[:])))
-        # p[i] = phi(alpha.star + beta * (x[i] - mean(x[:])))
-        # p[i] = cexpexp(alpha.star + beta * (x[i] - mean(x[:])))
-        rhat[i] = n[i] * p[i]
-    end
-    alpha = var"alpha.star" - beta * mean(x[:])
-    beta ~ dnorm(0.0, 0.001)
-    var"alpha.star" ~ dnorm(0.0, 0.001)
-end
-
 original = """
 model {
     for( i in 1 : N ) {
@@ -76,4 +63,4 @@ reference_results = (
 # )
 
 beetles = Example(
-    name, model_def, original, data, inits, inits_alternative, reference_results)
+    name, original, data, inits, inits_alternative, reference_results)

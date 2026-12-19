@@ -1,19 +1,5 @@
 name = "Dyes: variance components model"
 
-model_def = @bugs begin
-    for i in 1:batches
-        mu[i] ~ dnorm(theta, var"tau.btw")
-        for j in 1:samples
-            y[i, j] ~ dnorm(mu[i], var"tau.with")
-        end
-    end
-    var"sigma2.with" = 1 / var"tau.with"
-    var"sigma2.btw" = 1 / var"tau.btw"
-    var"tau.with" ~ dgamma(0.001, 0.001)
-    var"tau.btw" ~ dgamma(0.001, 0.001)
-    theta ~ dnorm(0.0, 1.0e-10)
-end
-
 original = """
 model {
     for(i in 1 : batches) {
@@ -54,4 +40,4 @@ inits_alternative = (
 
 reference_results = nothing
 
-dyes = Example(name, model_def, original, data, inits, inits_alternative, reference_results)
+dyes = Example(name, original, data, inits, inits_alternative, reference_results)
