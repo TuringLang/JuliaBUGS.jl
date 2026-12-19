@@ -74,7 +74,7 @@ If ``μ = 0`` and ``σ = 1``, the function returns an instance of [TDist](https:
 with ``ν`` degrees of freedom, location ``μ``, and scale ``σ = \\frac{1}{\\sqrt{τ}}``. Otherwise, it returns an instance of [`TDistShiftedScaled`](@ref).
 
 ```math
-p(x|ν,μ,σ) = \\frac{Γ((ν+1)/2)}{Γ(ν/2) \\sqrt{νπσ}}
+p(x|ν,μ,σ) = \\frac{Γ((ν+1)/2)}{Γ(ν/2) \\sqrt{νπ} σ}
 \\left(1+\\frac{1}{ν}\\left(\\frac{x-μ}{σ}\\right)^2\\right)^{-\\frac{ν+1}{2}}
 ```
 """
@@ -564,11 +564,13 @@ end
     dgeom(θ)
 
 Returns an instance of [Geometric](https://juliastats.org/Distributions.jl/latest/univariate/#Distributions.Geometric) 
-with success probability `θ`.
+with success probability `θ`. `x` counts the failures before the first success.
 
 ```math
-p(x|θ) = (1 - θ)^{x-1} θ
+p(x|θ) = (1 - θ)^{x} θ
 ```
+
+where ``x \\in \\{0, 1, 2, \\ldots\\}``.
 """
 function dgeom(θ)
     return Geometric(θ)
@@ -597,7 +599,7 @@ Returns an instance of [Beta Binomial](https://juliastats.org/Distributions.jl/l
 with number of trials `n` and shape parameters `a` and `b`.
 
 ```math
-P(x|a, b, n) = \\frac{\\binom{n}{x} \\binom{a + b - 1}{a + x - 1}}{\\binom{a + b + n - 1}{n}}
+P(x|a, b, n) = \\frac{\\binom{a + x - 1}{x} \\binom{b + n - x - 1}{n - x}}{\\binom{a + b + n - 1}{n}}
 ```
 """
 function dbetabin(a, b, n)
@@ -617,7 +619,7 @@ p(x | n₁, n₂, m₁, \\psi) = \\frac{\\binom{n₁}{x} \\binom{n₂}{m₁ - x}
 ```
 where ``u_0 = \\max(0, m₁-n₂), u_1 = \\min(n₁,m₁),`` and ``u_0 \\leq x \\leq u_1``
 """
-function dhyper(n1, n2, m1, ψ)
+function dhyper(n1, n2, m1, ψ=1)
     if ψ != 1
         throw(ArgumentError("dhyper only supports ψ = 1"))
     end
