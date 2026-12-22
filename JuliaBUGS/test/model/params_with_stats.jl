@@ -187,6 +187,18 @@ function AbstractMCMC.step(
     return OpaqueTransition(0.1), nothing
 end
 
+# The sampler can build a chain even though JuliaBUGS cannot unpack its transitions.
+function AbstractMCMC.bundle_samples(
+    ts::Vector{OpaqueTransition},
+    ::AbstractMCMC.AbstractModel,
+    ::OpaqueSampler,
+    state,
+    ::Type{MCMCChains.Chains};
+    kwargs...,
+)
+    return MCMCChains.Chains([t.v for t in ts], [:v])
+end
+
 @testset "sampling without a chain_type" begin
     model_def = @bugs begin
         mu ~ dnorm(0, 1)
@@ -221,13 +233,13 @@ end
         @test all(c -> length(c) == 8, chains)
     end
 
-    @testset "unknown samplers keep their raw transitions" begin
+    @testset "unknown samplers keep raw transitions and control chain output" begin
         raw = Base.invokelatest(
             AbstractMCMC.sample, StableRNG(3), model, OpaqueSampler(), 5; progress=false
         )
         @test raw isa Vector{OpaqueTransition}
 
-        raw_with_chains = Base.invokelatest(
+        chain = Base.invokelatest(
             AbstractMCMC.sample,
             StableRNG(3),
             model,
@@ -236,9 +248,10 @@ end
             progress=false,
             chain_type=MCMCChains.Chains,
         )
-        @test raw_with_chains isa Vector{OpaqueTransition}
+        @test chain isa MCMCChains.Chains
+        @test vec(chain[:v].data) == [t.v for t in raw]
 
-        # Asking for a specific format names the method to implement.
+        # Asking for ParamsWithStats names the method to implement.
         err = try
             Base.invokelatest(
                 AbstractMCMC.sample,

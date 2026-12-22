@@ -75,8 +75,9 @@ length(chains)     # 4
 length(chains[1])  # 500
 ```
 
-Samplers JuliaBUGS has no `transition_params_and_stats` method for keep AbstractMCMC's
-behaviour and hand back their raw transitions.
+If a sampler has no `transition_params_and_stats` method, JuliaBUGS leaves its raw transitions
+to AbstractMCMC and the sampler. By default, you get a vector of those transitions. If you
+request `chain_type = Chains`, the sampler or a chain package must support that conversion.
 
 ## `MCMCChains.Chains`
 
