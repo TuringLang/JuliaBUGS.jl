@@ -402,6 +402,28 @@ end
             end
         end
 
+        @testset "values drawn from dbern" begin
+            model_def = @bugs begin
+                z ~ dbern(0.3)
+                for i in 1:3
+                    w[i] ~ dbern(0.5)
+                end
+                x ~ dnorm(z + sum(w[]), 1)
+            end
+            model = compile(model_def, (; x=0.5))
+
+            draw = rand(StableRNG(1), model)
+            model_init = initialize!(model, draw)
+            @test model_init.evaluation_env.z == draw.z
+            @test model_init.evaluation_env.w == draw.w
+
+            for z in (false, true), w in ([true, false, true], [false, true, false])
+                model_init = initialize!(model, (; z=z, w=w))
+                @test model_init.evaluation_env.z == z
+                @test model_init.evaluation_env.w == w
+            end
+        end
+
         @testset "initial values with missing entries" begin
             model_def = @bugs begin
                 for i in 1:2

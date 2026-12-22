@@ -5,6 +5,7 @@
 ### Bug Fixes
 
 - Auto-marginalization no longer overflows the stack on large models. A log density, its gradient, and latent recovery made one nested call for every node, so Cervix, with 10114 nodes, needed `ulimit -s` raised far above the default (#584, closes #558).
+- `initialize!` now accepts `Bool` values, so a draw from `rand(model)` can be used to initialize a model with `dbern`. It threw a `MethodError` (closes #593).
 
 ## 0.18.4
 
