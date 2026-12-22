@@ -18,22 +18,23 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 
+permissions:
+  contents: read
+
 jobs:
   format:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: julia-actions/setup-julia@latest
+      - uses: julia-actions/setup-julia@v3
         with:
-          version: 1
+          version: '1'
       - name: Format code
+        shell: julia --color=yes {0}
         run: |
           using Pkg
-          Pkg.add(; name="JuliaFormatter", uuid="98e50ef6-434e-11e9-1051-2b60c6c9e899")
+          Pkg.add(name="JuliaFormatter", version="1")
           using JuliaFormatter
-          format("JuliaBUGS"; verbose=true)
-        shell: julia --color=yes {0}
-      - uses: reviewdog/action-suggester@v1
-        with:
-          tool_name: JuliaFormatter
-          fail_on_error: true
+          format("JuliaBUGS")
+      - name: Check formatting
+        run: git diff --exit-code -- JuliaBUGS
