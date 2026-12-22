@@ -482,7 +482,7 @@ function __check_for_reserved_names(model_def::Expr)
     bad_variable_names = filter(
         variable_name ->
             startswith(string(variable_name), "__") &&
-            endswith(string(variable_name), "__"),
+                endswith(string(variable_name), "__"),
         variable_names,
     )
     if !isempty(bad_variable_names)
@@ -589,7 +589,9 @@ function _generate_lowered_model_def(
     fixed_parameter_vars = Set{VarName}(fixed_parameters)
     generated_quantity_vars = if generated_quantities === nothing
         Set(
-            Model.GraphEvaluationData(g; fixed_parameters=fixed_parameter_vars).generated_quantities,
+            Model.GraphEvaluationData(
+                g; fixed_parameters=fixed_parameter_vars
+            ).generated_quantities,
         )
     else
         generated_quantities
