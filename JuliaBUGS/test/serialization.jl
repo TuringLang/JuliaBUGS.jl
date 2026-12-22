@@ -22,7 +22,7 @@ end
     model = compile(model_def, data)
     serialize("m.jls", model)
     deserialized = deserialize("m.jls")
-    rm("m.jls", force=true)
+    rm("m.jls"; force=true)
     @testset "test values are correctly restored" begin
         for vn in MetaGraphsNext.labels(model.g)
             @test isequal(
@@ -88,7 +88,7 @@ end
             )
             @test logp_original ≈ logp_restored
         finally
-            rm(tmpfile, force=true)
+            rm(tmpfile; force=true)
         end
     end
 
@@ -144,7 +144,7 @@ end
             )
             @test logp_original ≈ logp_restored
         finally
-            rm(tmpfile, force=true)
+            rm(tmpfile; force=true)
         end
     end
 end

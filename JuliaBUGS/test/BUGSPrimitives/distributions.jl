@@ -153,7 +153,9 @@ end
     a, b, n = 2, 3, 4
     d = JuliaBUGS.BUGSPrimitives.dbetabin(a, b, n)
     for x in 0:n
-        bugs = binomial(a + x - 1, x) * binomial(b + n - x - 1, n - x) / binomial(a + b + n - 1, n)
+        bugs =
+            binomial(a + x - 1, x) * binomial(b + n - x - 1, n - x) /
+            binomial(a + b + n - 1, n)
         @test pdf(d, x) ≈ bugs
     end
 end

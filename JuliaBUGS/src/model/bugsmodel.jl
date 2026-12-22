@@ -191,9 +191,9 @@ function GraphEvaluationData(
             generated_quantity_vars = filter(
                 vn ->
                     !g[vn].is_stochastic &&
-                    !_can_reach_stochastic(
-                        g, vn, can_reach_stochastic, fixed_parameter_vars
-                    ),
+                        !_can_reach_stochastic(
+                            g, vn, can_reach_stochastic, fixed_parameter_vars
+                        ),
                 generated_quantity_vars,
             )
         end
