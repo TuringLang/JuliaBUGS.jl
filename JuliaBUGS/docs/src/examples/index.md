@@ -2,7 +2,7 @@
 
 These are the classic BUGS Volume 1 examples, rewritten as runnable JuliaBUGS pages. Each page states the model, loads the data, fits it, and shows the results, so you can read the model and reproduce the numbers in one place. If you know these examples from WinBUGS, OpenBUGS, or JAGS, they should feel familiar; the original write-ups live at the [MultiBUGS examples page](https://www.multibugs.org/examples/latest/VolumeI.html).
 
-Every example also ships inside the package, so you do not need to retype anything. Each one is available as `JuliaBUGS.BUGSExamples.VOLUME_1.<key>`, which bundles the model definition, the data, a set of initial values, and reference results you can compare against.
+Every example ships inside the package, and each page reads its model and data from there, so you do not need to retype anything. Each one is available as `JuliaBUGS.BUGSExamples.VOLUME_1.<key>`, which bundles the model definition, the data, a set of initial values, and reference results you can compare against.
 
 | Example | Model |
 |---|---|

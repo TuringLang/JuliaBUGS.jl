@@ -30,20 +30,8 @@ Here is the model written with the `@bugs` macro. Because Julia treats `f(x) = .
 ```@example seeds
 using JuliaBUGS
 
-seeds = @bugs begin
-    for i in 1:N
-        r[i] ~ dbin(p[i], n[i])
-        b[i] ~ dnorm(0.0, tau)
-        p[i] = logistic(alpha0 + alpha1 * x1[i] + alpha2 * x2[i] + alpha12 * x1[i] * x2[i] +
-                        b[i])
-    end
-    alpha0 ~ dnorm(0.0, 1.0e-6)
-    alpha1 ~ dnorm(0.0, 1.0e-6)
-    alpha2 ~ dnorm(0.0, 1.0e-6)
-    alpha12 ~ dnorm(0.0, 1.0e-6)
-    tau ~ dgamma(0.001, 0.001)
-    sigma = 1 / sqrt(tau)
-end
+example = JuliaBUGS.BUGSExamples.VOLUME_1.seeds
+seeds = JuliaBUGS.BUGSModelDef(example.model_def)
 ```
 
 ## Data
@@ -51,18 +39,16 @@ end
 The data are supplied as a `NamedTuple`. `r` and `n` are the germinated and total seed counts on each of the `N = 21` plates, while `x1` and `x2` are the (0/1) indicators for seed type and root extract.
 
 ```@example seeds
-data = (
-    r = [10, 23, 23, 26, 17, 5, 53, 55, 32, 46, 10, 8, 10, 8, 23, 0, 3, 22, 15, 32, 3],
-    n = [39, 62, 81, 51, 39, 6, 74, 72, 51, 79, 13, 16, 30, 28, 45, 4, 12, 41, 30, 51, 7],
-    x1 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
-    x2 = [0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1],
-    N = 21
-)
+data = example.data
+```
 
+Calling the model definition with the data builds the model:
+
+```@example seeds
 model = seeds(data)
 ```
 
-All of the classic examples ship with the package under `JuliaBUGS.BUGSExamples`, bundling the model definition, data, initial values, and published reference results (this one is `JuliaBUGS.BUGSExamples.VOLUME_1.seeds`).
+The model and data come from `JuliaBUGS.BUGSExamples.VOLUME_1.seeds`, which ships with the package.
 
 ## Initial values
 

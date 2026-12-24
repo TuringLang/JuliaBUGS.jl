@@ -28,64 +28,34 @@ with vague normal priors on the coefficients and vague gamma priors on the rando
 ```@example epil
 using JuliaBUGS
 
-epil = @bugs begin
-    for j in 1:N
-        for k in 1:T
-            mu[j, k] = exp(
-                a0 + var"alpha.Base" * (var"log.Base4"[j] - var"log.Base4.bar") +
-                var"alpha.Trt" * (Trt[j] - var"Trt.bar") +
-                var"alpha.BT" * (BT[j] - var"BT.bar") +
-                var"alpha.Age" * (var"log.Age"[j] - var"log.Age.bar") +
-                var"alpha.V4" * (V4[k] - var"V4.bar") + b1[j] + b[j, k]
-            )
-            y[j, k] ~ dpois(mu[j, k])
-            b[j, k] ~ dnorm(0.0, var"tau.b")       # subject*visit random effects
-        end
-        b1[j] ~ dnorm(0.0, var"tau.b1")        # subject random effects
-        BT[j] = Trt[j] * var"log.Base4"[j]    # interaction
-        var"log.Base4"[j] = log(Base[j] / 4)
-        var"log.Age"[j] = log(Age[j])
-    end
+example = JuliaBUGS.BUGSExamples.VOLUME_1.epil
+epil = JuliaBUGS.BUGSModelDef(example.model_def)
+```
 
-    # covariate means:
-    var"log.Age.bar" = mean(var"log.Age"[:])
-    var"Trt.bar" = mean(Trt[:])
-    var"BT.bar" = mean(BT[:])
-    var"log.Base4.bar" = mean(var"log.Base4"[:])
-    var"V4.bar" = mean(V4[:])
+The original BUGS program, with its comments:
 
-    # priors:
-    a0 ~ dnorm(0.0, 1.0E-4)
-    var"alpha.Base" ~ dnorm(0.0, 1.0E-4)
-    var"alpha.Trt" ~ dnorm(0.0, 1.0E-4)
-    var"alpha.BT" ~ dnorm(0.0, 1.0E-4)
-    var"alpha.Age" ~ dnorm(0.0, 1.0E-4)
-    var"alpha.V4" ~ dnorm(0.0, 1.0E-4)
-    var"tau.b1" ~ dgamma(1.0E-3, 1.0E-3)
-    var"sigma.b1" = 1.0 / sqrt(var"tau.b1")
-    var"tau.b" ~ dgamma(1.0E-3, 1.0E-3)
-    var"sigma.b" = 1.0 / sqrt(var"tau.b")
-
-    # re-calculate intercept on original scale: 
-    alpha0 = a0 - var"alpha.Base" * var"log.Base4.bar" - var"alpha.Trt" * var"Trt.bar" -
-             var"alpha.BT" * var"BT.bar" - var"alpha.Age" * var"log.Age.bar" -
-             var"alpha.V4" * var"V4.bar"
-end
+```@example epil
+print(example.original_syntax_program)
 ```
 
 ## Data
 
-The data set is too large to display comfortably here, so we load it from the copy that ships with JuliaBUGS. It contains `N = 59` patients and `T = 4` visits, the `59 × 4` matrix `y` of seizure counts, the treatment indicator `Trt` (0 = placebo, 1 = active treatment), the baseline seizure count `Base`, each patient's `Age` in years, and `V4`, an indicator that equals 1 only at the fourth visit.
+The data contain `N = 59` patients and `T = 4` visits, the `59 × 4` matrix `y` of seizure counts, the treatment indicator `Trt` (0 = placebo, 1 = active treatment), the baseline seizure count `Base`, each patient's `Age` in years, and `V4`, an indicator that equals 1 only at the fourth visit.
 
 ```@example epil
-data  = JuliaBUGS.BUGSExamples.VOLUME_1.epil.data
-inits = JuliaBUGS.BUGSExamples.VOLUME_1.epil.inits
+data = example.data
+```
+
+Calling the model definition with the data and initial values builds the model:
+
+```@example epil
+inits = example.inits
 model = epil(data, inits)
 ```
 
 We pass the example's published initial values as the second argument to `epil` rather than calling `epil(data)` alone. This is a log-linear Poisson model with vague priors, so values drawn at random from the priors can produce an invalid (non-positive or overflowing) rate; starting from sensible values keeps construction and sampling stable.
 
-All of the classic Volume 1 examples ship with the package in `JuliaBUGS.BUGSExamples`, each providing the model definition, data, initial values, and reference results.
+The model, data, and initial values come from `JuliaBUGS.BUGSExamples.VOLUME_1.epil`, which ships with the package.
 
 ## Sampling
 
