@@ -1,5 +1,11 @@
 # JuliaBUGS Changelog
 
+## 0.18.6
+
+### Improvements
+
+- A `BUGSModelDef` now displays as the `@bugs begin ... end` block that defines it, which parses back to the same model. It displayed `BUGSModelDef:` followed by a `quote` block.
+
 ## 0.18.5
 
 ### Bug Fixes

@@ -71,9 +71,26 @@ end
 
 Base.show(io::IO, ::BUGSModelDef) = print(io, "BUGSModelDef(…)")
 
+# Printed as the `@bugs` block that defines it, where `Expr` printing gives `quote` and `for i = 1:N`.
 function Base.show(io::IO, ::MIME"text/plain", m::BUGSModelDef)
-    println(io, "BUGSModelDef:")
-    return print(io, m.model_def)
+    println(io, "@bugs begin")
+    show_statements(io, m.model_def, 4)
+    return print(io, "end")
+end
+
+function show_statements(io::IO, ex, indent::Int)
+    if Meta.isexpr(ex, :block)
+        for arg in ex.args
+            arg isa LineNumberNode || show_statements(io, arg, indent)
+        end
+    elseif Meta.isexpr(ex, :for)
+        var, range = ex.args[1].args
+        println(io, " "^indent, "for ", var, " in ", range)
+        show_statements(io, ex.args[2], indent + 4)
+        println(io, " "^indent, "end")
+    else
+        println(io, " "^indent, ex)
+    end
 end
 
 """
