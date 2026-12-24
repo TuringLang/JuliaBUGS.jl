@@ -198,8 +198,11 @@ using JuliaBUGS: @model, EnumeratedSampler, Gibbs, gibbs_internal
                 y[i] ~ Normal(x[i], 1)
             end
         end
+        # Start near the proposals. From a large `y[3]` drawn from the prior, all 100 can be
+        # rejected.
         generated = JuliaBUGS.set_evaluation_mode(
-            counts_and_means((;), 3), JuliaBUGS.UseGeneratedLogDensityFunction()
+            initialize!(counts_and_means((;), 3), (; x=ones(Int, 3), y=ones(3))),
+            JuliaBUGS.UseGeneratedLogDensityFunction(),
         )
         pair = [@varname(x[1]), @varname(y[3])]
         others = OrderedDict{Any,Any}(
