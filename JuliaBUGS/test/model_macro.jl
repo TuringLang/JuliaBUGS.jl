@@ -254,7 +254,7 @@ end
                         y ~ Normal(0, 1)
                     end
                     #! format: on
-                end
+                end,
             )
 
             @test_throws LoadError eval(
@@ -265,7 +265,7 @@ end
                         y ~ Normal(0, 1)
                     end
                     #! format: on
-                end
+                end,
             )
         end
 
@@ -292,21 +292,23 @@ end
                     JuliaBUGS.@model function bad_signature(params, x, y)
                         # Should fail - first arg must be destructuring
                     end
-                end
+                end,
             )
 
-            @test_throws ArgumentError eval(quote
-                JuliaBUGS.@model function no_params()
-                    # Should fail - needs at least params argument
-                end
-            end)
+            @test_throws ArgumentError eval(
+                quote
+                    JuliaBUGS.@model function no_params()
+                        # Should fail - needs at least params argument
+                    end
+                end,
+            )
 
             @test_throws LoadError eval(
                 quote
                     JuliaBUGS.@model function just_number(42, x)
                         # Should fail - first arg must be destructuring
                     end
-                end
+                end,
             )
         end
     end
@@ -345,7 +347,7 @@ end
                         x ~ Normal(0, 1)
                     end
                     #! format: on
-                end
+                end,
             )
         end
     end

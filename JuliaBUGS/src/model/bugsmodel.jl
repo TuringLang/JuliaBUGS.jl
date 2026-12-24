@@ -191,9 +191,9 @@ function GraphEvaluationData(
             generated_quantity_vars = filter(
                 vn ->
                     !g[vn].is_stochastic &&
-                    !_can_reach_stochastic(
-                        g, vn, can_reach_stochastic, fixed_parameter_vars
-                    ),
+                        !_can_reach_stochastic(
+                            g, vn, can_reach_stochastic, fixed_parameter_vars
+                        ),
                 generated_quantity_vars,
             )
         end
@@ -584,8 +584,8 @@ function Base.rand(rng::Random.AbstractRNG, model::BUGSModel, n::Integer)
 end
 Base.rand(model::BUGSModel, n::Integer) = rand(Random.default_rng(), model, n)
 
-const AllowedArray{T} = AbstractArray{T} where {T<:Union{Int,Float64,Missing}}
-const AllowedValue = Union{Int,Float64,Missing,AllowedArray}
+const AllowedArray{T} = AbstractArray{T} where {T<:Union{Bool,Int,Float64,Missing}}
+const AllowedValue = Union{Bool,Int,Float64,Missing,AllowedArray}
 
 """
     initialize!(model::BUGSModel, initial_params::NamedTuple{<:Any, <:Tuple{Vararg{AllowedValue}}})

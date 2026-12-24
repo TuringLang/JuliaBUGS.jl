@@ -142,3 +142,20 @@ end
         GeneralizedExtremeValue(0.0, 1.0, -0.2)
     @test_throws DomainError JuliaBUGS.BUGSPrimitives.dgev(0.0, -1.0, 0.2)
 end
+
+@testset "dhyper defaults to ψ = 1" begin
+    @test JuliaBUGS.BUGSPrimitives.dhyper(5, 4, 3) == Hypergeometric(5, 4, 3)
+    @test_throws ArgumentError JuliaBUGS.BUGSPrimitives.dhyper(5, 4, 3, 2)
+end
+
+@testset "dbetabin matches the BUGS density" begin
+    # BUGS: p(x | a, b, n) = C(a + x - 1, x) C(b + n - x - 1, n - x) / C(a + b + n - 1, n)
+    a, b, n = 2, 3, 4
+    d = JuliaBUGS.BUGSPrimitives.dbetabin(a, b, n)
+    for x in 0:n
+        bugs =
+            binomial(a + x - 1, x) * binomial(b + n - x - 1, n - x) /
+            binomial(a + b + n - 1, n)
+        @test pdf(d, x) ≈ bugs
+    end
+end

@@ -88,16 +88,19 @@
 
     @testset "Inference results on examples: $example" for example in
                                                            [:seeds, :rats, :stacks]
-        (; model_def, data, inits, reference_results) = Base.getfield(
+        (; model_def, data, inits, inits_alternative, reference_results) = Base.getfield(
             JuliaBUGS.BUGSExamples, example
         )
+        # Seeds omits the random effects from its primary initial values. Otherwise
+        # compile draws them before the sampler's StableRNG takes effect.
+        initial_values = merge(inits_alternative, inits)
         ad_model = JuliaBUGS.compile(
-            model_def, data, inits; adtype=AutoReverseDiff(; compile=true)
+            model_def, data, initial_values; adtype=AutoReverseDiff(; compile=true)
         )
 
-        n_samples, n_adapts = 1000, 1000
-
-        D = LogDensityProblems.dimension(ad_model)
+        # Seeds' alpha1 has a mean close to zero relative to its posterior spread.
+        n_samples = example === :seeds ? 5000 : 1000
+        n_adapts = 1000
         initial_θ = Base.invokelatest(JuliaBUGS.getparams, ad_model.base_model)
 
         samples_and_stats = Base.invokelatest(

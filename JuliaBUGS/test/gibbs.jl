@@ -643,7 +643,7 @@ using StatsBase: mode
             @test all(
                 cm ->
                     cm.evaluation_mode isa JuliaBUGS.UseAutoMarginalization &&
-                    LogDensityProblems.dimension(cm) == 1,
+                        LogDensityProblems.dimension(cm) == 1,
                 values(init_state.cached_conditioned_models),
             )
 
