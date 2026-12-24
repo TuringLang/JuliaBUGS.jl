@@ -85,7 +85,7 @@ function show_statements(io::IO, ex, indent::Int)
         end
     elseif Meta.isexpr(ex, :for)
         var, range = ex.args[1].args
-        println(io, " "^indent, "for ", var, " in ", range)
+        println(io, " "^indent, "for ", Expr(:call, :in, var, range))
         show_statements(io, ex.args[2], indent + 4)
         println(io, " "^indent, "end")
     else

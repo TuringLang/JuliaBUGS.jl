@@ -349,15 +349,15 @@ end
 
 @testset "BUGSModelDef prints as the @bugs block that defines it" begin
     model_def = @bugs begin
-        for i in 1:N
-            y[i] ~ dnorm(mu, var"tau.y")
+        for var"i.y" in 1:N
+            y[var"i.y"] ~ dnorm(mu, var"tau.y")
         end
         mu ~ dnorm(0, 1.0e-6)
     end
     @test repr(MIME"text/plain"(), model_def) == """
         @bugs begin
-            for i in 1:N
-                y[i] ~ dnorm(mu, var"tau.y")
+            for var"i.y" in 1:N
+                y[var"i.y"] ~ dnorm(mu, var"tau.y")
             end
             mu ~ dnorm(0, 1.0e-6)
         end"""
