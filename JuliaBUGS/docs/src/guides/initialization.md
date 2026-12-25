@@ -72,7 +72,12 @@ model = initialize!(model, initial_θ)
 
 ## Initial values passed to a sampler
 
-Samplers using the `AbstractMCMC` interface accept a flat parameter vector through `initial_params`:
+`NUTS` and `HMC` start from the values given to the model, either as `inits` or with `initialize!`.
+Parameters without a given value start from a uniform draw on (-2, 2) in unconstrained space.
+Each chain gets its own draws, which are repeated until the log density and its gradient are finite.
+The prior draws that the model holds for these parameters are not used, because vague priors often give values where sampling cannot start.
+
+To set the whole starting point, pass a flat parameter vector through `initial_params`, which samplers using the `AbstractMCMC` interface accept:
 
 ```julia
 initial_θ = JuliaBUGS.getparams(model)
