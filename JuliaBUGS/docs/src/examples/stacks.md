@@ -2,7 +2,7 @@
 
 This example comes from [Volume 1 of the classic BUGS examples](https://www.multibugs.org/examples/latest/VolumeI.html) (see also the [OpenBUGS version of this example](https://chjackson.github.io/openbugsdoc/Examples/Stacks.html)). It analyses Brownlee's much-studied stack loss data: 21 days of operation of a plant that oxidises ammonia to nitric acid. The response `Y` is the "stack loss" — the amount of ammonia escaping up the stack — and the three covariates in `x` are air flow, cooling water inlet temperature, and acid concentration.
 
-The model is a linear regression of stack loss on the standardised covariates. Because this data set is famous for containing outliers, the original BUGS example uses it to illustrate robust regression: the same linear predictor can be combined with normal, double-exponential, or Student-t(4) error distributions, and each observation gets an `outlier` indicator that flags standardised residuals larger than 2.5 in absolute value. The version shipped with JuliaBUGS uses normal errors; the alternative error distributions (and an exchangeable "ridge regression" prior on the coefficients) appear as comments in the model code, exactly as in the original.
+The model is a linear regression of stack loss on the standardised covariates. Because this data set is famous for containing outliers, the original BUGS example uses it to illustrate robust regression: the same linear predictor can be combined with normal, double-exponential, or Student-t(4) error distributions, and each observation gets an `outlier` indicator that flags standardised residuals larger than 2.5 in absolute value. The version shipped with JuliaBUGS uses normal errors; the alternative error distributions (and an exchangeable "ridge regression" prior on the coefficients) appear as comments in the original BUGS program below.
 
 ## Model
 
@@ -20,79 +20,31 @@ where, following BUGS convention, ``\tau`` is a precision (``\sigma = 1/\sqrt{\t
 ```@example stacks
 using JuliaBUGS
 
-stacks = @bugs begin
-    # Standardise x's and coefficients
-    for j in 1:p
-        b[j] = beta[j] / sd(x[:, j])
-        for i in 1:N
-            z[i, j] = (x[i, j] - mean(x[:, j])) / sd(x[:, j])
-        end
-    end
-    b0 = beta0 - b[1] * mean(x[:, 1]) - b[2] * mean(x[:, 2]) - b[3] * mean(x[:, 3])
+example = JuliaBUGS.BUGSExamples.VOLUME_1.stacks
+stacks = JuliaBUGS.BUGSModelDef(example.model_def)
+```
 
-    # Model
-    d = 4 # degrees of freedom for t
-    for i in 1:N
-        Y[i] ~ dnorm(mu[i], tau)
-        # Y[i] ~ ddexp(mu[i], tau)
-        # Y[i] ~ dt(mu[i], tau, d)
+The original BUGS program, with the alternatives in its comments:
 
-        mu[i] = beta0 + beta[1] * z[i, 1] + beta[2] * z[i, 2] + beta[3] * z[i, 3]
-        stres[i] = (Y[i] - mu[i]) / sigma
-        outlier[i] = step(stres[i] - 2.5) + step(-(stres[i] + 2.5))
-    end
-
-    # Priors
-    beta0 ~ dnorm(0, 0.00001)
-    for j in 1:p
-        beta[j] ~ dnorm(0, 0.00001)    # coeffs independent
-        # beta[j] ~ dnorm(0, phi) # coeffs exchangeable (ridge regression)
-    end
-    tau ~ dgamma(1.0E-3, 1.0E-3)
-    # phi ~ dgamma(1.0E-2, 1.0E-2)
-    # standard deviation of error distribution
-    sigma = sqrt(1 / tau) # normal errors
-    # sigma <- sqrt(2) / tau # double exponential errors
-    # sigma <- sqrt(d / (tau * (d - 2))); # t errors on d degrees of freedom
-end
+```@example stacks
+print(example.original_syntax_program)
 ```
 
 ## Data
 
-The data are the 21 stack loss measurements `Y` and the 21 x 3 covariate matrix `x` (air flow, temperature, acid concentration), together with the dimensions `N` and `p`. Compiling the model definition with the data produces a runnable model.
+The data are the 21 stack loss measurements `Y` and the 21 x 3 covariate matrix `x` (air flow, temperature, acid concentration), together with the dimensions `N` and `p`.
 
 ```@example stacks
-data = (
-    p = 3,
-    N = 21,
-    Y = [42, 37, 37, 28, 18, 18, 19, 20, 15, 14, 14, 13, 11, 12, 8, 7, 8, 8, 9, 15, 15],
-    x = [80 27 89
-         80 27 88
-         75 25 90
-         62 24 87
-         62 22 87
-         62 23 87
-         62 24 93
-         62 24 93
-         58 23 87
-         58 18 80
-         58 18 89
-         58 17 88
-         58 18 82
-         58 19 93
-         50 18 89
-         50 18 86
-         50 19 72
-         50 19 79
-         50 20 80
-         56 20 82
-         70 20 91]
-)
+data = example.data
+```
 
+Calling the model definition with the data builds the model:
+
+```@example stacks
 model = stacks(data)
 ```
 
-All the classic Volume 1 examples ship with the package in `JuliaBUGS.BUGSExamples` — this one is `JuliaBUGS.BUGSExamples.VOLUME_1.stacks`, with fields for the model definition, data, initial values, and reference results.
+The model and data come from `JuliaBUGS.BUGSExamples.VOLUME_1.stacks`, which ships with the package.
 
 ## Sampling
 

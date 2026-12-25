@@ -20,19 +20,8 @@ with a vague normal prior on the overall mean ``\theta`` and vague gamma priors 
 ```@example dyes
 using JuliaBUGS
 
-dyes = @bugs begin
-    for i in 1:batches
-        mu[i] ~ dnorm(theta, var"tau.btw")
-        for j in 1:samples
-            y[i, j] ~ dnorm(mu[i], var"tau.with")
-        end
-    end
-    var"sigma2.with" = 1 / var"tau.with"
-    var"sigma2.btw" = 1 / var"tau.btw"
-    var"tau.with" ~ dgamma(0.001, 0.001)
-    var"tau.btw" ~ dgamma(0.001, 0.001)
-    theta ~ dnorm(0.0, 1.0e-10)
-end
+example = JuliaBUGS.BUGSExamples.VOLUME_1.dyes
+dyes = JuliaBUGS.BUGSModelDef(example.model_def)
 ```
 
 Names such as `var"tau.btw"` are the R-style dotted names from the original BUGS program (`tau.btw`), written with Julia's `var"..."` syntax so the dot can be kept in the variable name.
@@ -42,21 +31,16 @@ Names such as `var"tau.btw"` are the R-style dotted names from the original BUGS
 The data are the 30 yield measurements (in grams of standard colour), arranged as a 6 × 5 matrix with one row per batch.
 
 ```@example dyes
-data = (
-    batches = 6,
-    samples = 5,
-    y = [1545 1440 1440 1520 1580
-         1540 1555 1490 1560 1495
-         1595 1550 1605 1510 1560
-         1445 1440 1595 1465 1545
-         1595 1630 1515 1635 1625
-         1520 1455 1450 1480 1445]
-)
+data = example.data
+```
 
+Calling the model definition with the data builds the model:
+
+```@example dyes
 model = dyes(data)
 ```
 
-All of the classic examples ship with the package in `JuliaBUGS.BUGSExamples`: for this example, `JuliaBUGS.BUGSExamples.VOLUME_1.dyes` bundles the model definition, data, initial values, and reference results.
+The model and data come from `JuliaBUGS.BUGSExamples.VOLUME_1.dyes`, which ships with the package.
 
 ## Sampling
 

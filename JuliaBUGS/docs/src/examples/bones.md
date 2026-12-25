@@ -22,36 +22,25 @@ where the individual grade probabilities ``p_{ijk}`` are obtained by differencin
 ```@example bones
 using JuliaBUGS
 
-bones = @bugs begin
-    for i in 1:nChild
-        theta[i] ~ dnorm(0.0, 0.001)
-        for j in 1:nInd
-            for k in 1:(ncat[j] - 1)
-                Q[i, j, k] = logistic(delta[j] * (theta[i] - gamma[j, k]))
-            end
-        end
-        for j in 1:nInd
-            p[i, j, 1] = 1 - Q[i, j, 1]
-            for k in 2:(ncat[j] - 1)
-                p[i, j, k] = Q[i, j, k - 1] - Q[i, j, k]
-            end
-            p[i, j, ncat[j]] = Q[i, j, ncat[j] - 1]
-            grade[i, j] ~ dcat(p[i, j, 1:ncat[j]])
-        end
-    end
-end
+example = JuliaBUGS.BUGSExamples.VOLUME_1.bones
+bones = JuliaBUGS.BUGSModelDef(example.model_def)
 ```
 
 ## Data
 
-The dataset is a little large to type out, so we load it from the copy that ships with the package:
+The data contain `nChild` (13 children) and `nInd` (34 skeletal maturity indicators). For each indicator, `delta` gives the calibrated discriminability, `gamma` gives the grade thresholds, and `ncat` gives the number of grades. The observed scores are held in `grade`, a 13-by-34 matrix in which some entries are missing; those missing scores become additional unknowns that the model estimates alongside the children's skeletal ages.
 
 ```@example bones
-data = JuliaBUGS.BUGSExamples.VOLUME_1.bones.data
+data = example.data
+```
+
+Calling the model definition with the data builds the model:
+
+```@example bones
 model = bones(data)
 ```
 
-The data contain `nChild` (13 children) and `nInd` (34 skeletal maturity indicators). For each indicator, `delta` gives the calibrated discriminability, `gamma` gives the grade thresholds, and `ncat` gives the number of grades. The observed scores are held in `grade`, a 13-by-34 matrix in which some entries are missing; those missing scores become additional unknowns that the model estimates alongside the children's skeletal ages. All of the classic examples ship with the package in `JuliaBUGS.BUGSExamples`, bundling the model, data, initial values, and reference results together.
+The model and data come from `JuliaBUGS.BUGSExamples.VOLUME_1.bones`, which ships with the package.
 
 ## Sampling
 

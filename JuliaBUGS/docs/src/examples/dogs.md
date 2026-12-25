@@ -20,25 +20,8 @@ where $y_{ij} = 1 - Y_{ij}$ is the indicator that a shock occurred on trial $j$.
 ```@example dogs
 using JuliaBUGS
 
-dogs = @bugs begin
-    for i in 1:Dogs
-        xa[i, 1] = 0
-        xs[i, 1] = 0
-        p[i, 1] = 0
-
-        for j in 2:Trials
-            xa[i, j] = sum(Y[i, 1:(j - 1)])
-            xs[i, j] = j - 1 - xa[i, j]
-            p[i, j] = exp(alpha * xa[i, j] + beta * xs[i, j])
-            y[i, j] = 1 - Y[i, j]
-            y[i, j] ~ dbern(p[i, j])
-        end
-    end
-    alpha ~ dunif(-10, -0.00001)
-    beta ~ dunif(-10, -0.00001)
-    A = exp(alpha)
-    B = exp(beta)
-end
+example = JuliaBUGS.BUGSExamples.VOLUME_1.dogs
+dogs = JuliaBUGS.BUGSModelDef(example.model_def)
 ```
 
 ## Data
@@ -46,45 +29,16 @@ end
 The data are supplied as a `NamedTuple`: the number of dogs `Dogs`, the number of trials per dog `Trials`, and the 30-by-25 matrix `Y`, whose entry `Y[i, j]` is 1 if dog `i` avoided the shock on trial `j` and 0 if it was shocked.
 
 ```@example dogs
-data = (
-    Dogs = 30,
-    Trials = 25,
-    Y = [0 0 1 0 1 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 0 0 0 0 1 0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1
-         0 0 0 0 0 1 1 0 1 1 0 0 1 1 0 1 0 1 1 1 1 1 1 1 1
-         0 1 1 0 0 1 1 1 1 0 1 0 1 0 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 0 0 0 1 1 1 1 0 0 1 0 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 0 0 1 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 0 0 0 0 1 1 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 0 0 1 0 1 0 1 1 0 1 0 0 0 1 1 1 1 1 0 1 1 0
-         0 0 0 0 1 0 0 1 1 0 1 0 1 1 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 0 0 1 1 1 1 1 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 1 1 0 1 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 0 1 0 1 1 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 1 0 1 1 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
-         0 1 0 1 0 0 0 1 0 1 1 1 1 0 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 0 1 0 1 0 1 1 1 1 1 0 1 1 1 1 1 1 1 1 1 1 1
-         0 1 0 0 0 0 1 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 0 1 1 0 1 0 1 1 0 1 0 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 1 1 1 1 1 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
-         0 0 1 0 1 0 1 1 1 1 1 1 1 1 1 1 0 0 1 1 1 1 1 1 1
-         0 0 0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 0 0 0 0 0 1 1 1 0 1 0 0 0 1 1 0 1 1 1 1 1 1
-         0 0 0 0 0 0 1 1 0 1 1 1 0 1 0 1 1 1 1 1 1 1 1 1 1
-         0 0 1 0 1 1 1 0 1 1 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 0 1 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 1 0 1 0 1 1 1 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1
-         0 0 0 0 1 1 0 0 1 1 1 0 1 0 1 0 1 0 1 1 1 1 1 1 1
-         0 0 0 0 1 1 1 1 1 1 0 1 0 1 1 1 1 1 1 1 1 1 1 1 1]
-)
+data = example.data
+```
 
+Calling the model definition with the data builds the model:
+
+```@example dogs
 model = dogs(data)
 ```
 
-All of the classic examples ship with the package in `JuliaBUGS.BUGSExamples`, so the model definition, data, and initial values above are also available directly as `JuliaBUGS.BUGSExamples.VOLUME_1.dogs`.
+The model and data come from `JuliaBUGS.BUGSExamples.VOLUME_1.dogs`, which ships with the package.
 
 ## Sampling
 
