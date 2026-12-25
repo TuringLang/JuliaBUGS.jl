@@ -346,3 +346,25 @@ end
     @test model_str isa JuliaBUGS.BUGSModelDef
     @test model_str((;)) isa JuliaBUGS.BUGSModel
 end
+
+@testset "BUGSModelDef prints as the @bugs block that defines it" begin
+    model_def = @bugs begin
+        for var"i.y" in 1:N
+            y[var"i.y"] ~ dnorm(mu, var"tau.y")
+        end
+        mu ~ dnorm(0, 1.0e-6)
+    end
+    @test repr(MIME"text/plain"(), model_def) == """
+        @bugs begin
+            for var"i.y" in 1:N
+                y[var"i.y"] ~ dnorm(mu, var"tau.y")
+            end
+            mu ~ dnorm(0, 1.0e-6)
+        end"""
+
+    examples = merge(JuliaBUGS.BUGSExamples.VOLUME_1, JuliaBUGS.BUGSExamples.VOLUME_2)
+    @testset "$name" for (name, example) in pairs(examples)
+        printed = repr(MIME"text/plain"(), JuliaBUGS.BUGSModelDef(example.model_def))
+        @test Core.eval(@__MODULE__, Meta.parse(printed)).model_def == example.model_def
+    end
+end
