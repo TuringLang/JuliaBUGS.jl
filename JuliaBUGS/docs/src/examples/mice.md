@@ -25,22 +25,8 @@ where the Normal prior on each $\beta_i$ is written in BUGS' mean/precision para
 ```@example mice
 using JuliaBUGS
 
-mice = @bugs begin
-    for i in 1:M
-        for j in 1:N
-            t[i, j] ~ censored(dweib(r, mu[i]), var"t.cen"[i, j], nothing)
-        end
-        mu[i] = exp(beta[i])
-        beta[i] ~ dnorm(0.0, 0.001)
-        median[i] = pow(log(2) * exp(-(beta[i])), 1 / r)
-    end
-
-    # r ~ dexp(0.001)
-    r ~ dunif(0.1, 10)
-    var"veh.control" = beta[2] - beta[1]
-    var"test.sub" = beta[3] - beta[1]
-    var"pos.control" = beta[4] - beta[1]
-end
+example = JuliaBUGS.BUGSExamples.VOLUME_1.mice
+mice = JuliaBUGS.BUGSModelDef(example.model_def)
 ```
 
 The names `var"t.cen"`, `var"veh.control"`, `var"test.sub"`, and `var"pos.control"` are R-style dotted names carried over verbatim from the original BUGS program; Julia allows such non-standard identifiers through its `var"..."` syntax.
@@ -50,23 +36,16 @@ The names `var"t.cen"`, `var"veh.control"`, `var"test.sub"`, and `var"pos.contro
 The data hold the survival times and censoring information for the `M = 4` groups of `N = 20` mice each. In the `t` matrix, a `missing` entry marks an animal whose survival time was censored; the corresponding entry of `var"t.cen"` gives the time at which that animal was last known to be alive (a value of `0` means the animal's survival time was observed exactly).
 
 ```@example mice
-data = (
-    t = [12 1 21 25 11 26 27 30 13 12 21 20 23 25 23 29 35 missing 31 36
-         32 27 23 12 18 missing missing 38 29 30 missing 32 missing missing missing missing 25 30 37 27
-         22 26 missing 28 19 15 12 35 35 10 22 18 missing 12 missing missing 31 24 37 29
-         27 18 22 13 18 29 28 missing 16 22 26 19 missing missing 17 28 26 12 17 26],
-    var"t.cen" = [0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 40 0 0
-                  0 0 0 0 0 40 40 0 0 0 40 0 40 40 40 40 0 0 0 0
-                  0 0 10 0 0 0 0 0 0 0 0 0 24 0 40 40 0 0 0 0
-                  0 0 0 0 0 0 0 20 0 0 0 0 29 10 0 0 0 0 0 0],
-    M = 4,
-    N = 20
-)
+data = example.data
+```
 
+Calling the model definition with the data builds the model:
+
+```@example mice
 model = mice(data)
 ```
 
-All of the classic examples ship with the package inside `JuliaBUGS.BUGSExamples` — each entry bundles the model definition, data, initial values, and reference results, so you can load `JuliaBUGS.BUGSExamples.VOLUME_1.mice` directly instead of retyping the data above.
+The model and data come from `JuliaBUGS.BUGSExamples.VOLUME_1.mice`, which ships with the package.
 
 ## Sampling
 

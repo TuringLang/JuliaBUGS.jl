@@ -20,12 +20,8 @@ r_i &\sim \text{Binomial}(n_i, p_i), \quad i = 1, \ldots, N
 ```@example surgical_simple
 using JuliaBUGS
 
-surgical_simple = @bugs begin
-    for i in 1:N
-        p[i] ~ dbeta(1.0, 1.0)
-        r[i] ~ dbin(p[i], n[i])
-    end
-end
+example = JuliaBUGS.BUGSExamples.VOLUME_1.surgical_simple
+surgical_simple = JuliaBUGS.BUGSModelDef(example.model_def)
 ```
 
 ### Hierarchical (random effects) model
@@ -46,46 +42,32 @@ The original BUGS program uses the R-style dotted name `pop.mean` for the popula
 ```@example surgical_realistic
 using JuliaBUGS
 
-surgical_realistic = @bugs begin
-    for i in 1:N
-        b[i] ~ dnorm(mu, tau)
-        r[i] ~ dbin(p[i], n[i])
-        p[i] = logistic(b[i])
-    end
-    var"pop.mean" = exp(mu) / (1 + exp(mu))
-    mu ~ dnorm(0.0, 1.0e-6)
-    sigma = 1 / sqrt(tau)
-    tau ~ dgamma(0.001, 0.001)
-end
+example = JuliaBUGS.BUGSExamples.VOLUME_1.surgical_realistic
+surgical_realistic = JuliaBUGS.BUGSModelDef(example.model_def)
 ```
 
 ## Data
 
-Both models use the same data: the number of operations `n` and the number of deaths `r` in each of the `N = 12` hospitals. Compiling the independent model is a single call with the data as a `NamedTuple`:
+Both models use the same data: the number of operations `n` and the number of deaths `r` in each of the `N = 12` hospitals:
 
 ```@example surgical_simple
-data = (
-    n = [47, 148, 119, 810, 211, 196, 148, 215, 207, 97, 256, 360],
-    r = [0, 18, 8, 46, 8, 13, 9, 31, 14, 8, 29, 24],
-    N = 12
-)
+data = example.data
+```
 
+Compiling the independent model is a single call with the data:
+
+```@example surgical_simple
 model = surgical_simple(data)
 ```
 
 The hierarchical model compiles against the identical data:
 
 ```@example surgical_realistic
-data = (
-    n = [47, 148, 119, 810, 211, 196, 148, 215, 207, 97, 256, 360],
-    r = [0, 18, 8, 46, 8, 13, 9, 31, 14, 8, 29, 24],
-    N = 12
-)
-
+data = example.data
 model = surgical_realistic(data)
 ```
 
-All of the classic examples ship with the package in `JuliaBUGS.BUGSExamples`: this page's two variants are available as `JuliaBUGS.BUGSExamples.VOLUME_1.surgical_simple` and `JuliaBUGS.BUGSExamples.VOLUME_1.surgical_realistic`, each bundling the model definition, data, initial values, and (where available) reference results.
+The models and data come from `JuliaBUGS.BUGSExamples.VOLUME_1.surgical_simple` and `JuliaBUGS.BUGSExamples.VOLUME_1.surgical_realistic`, which ship with the package.
 
 ## Sampling
 

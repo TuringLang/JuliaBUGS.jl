@@ -22,32 +22,25 @@ In JuliaBUGS the model is written with the `@bugs` macro, which accepts the BUGS
 ```@example pumps
 using JuliaBUGS
 
-pumps = @bugs begin
-    for i in 1:N
-        theta[i] ~ dgamma(alpha, beta)
-        lambda[i] = theta[i] * t[i]
-        x[i] ~ dpois(lambda[i])
-    end
-    alpha ~ dexp(1)
-    beta ~ dgamma(0.1, 1.0)
-end
+example = JuliaBUGS.BUGSExamples.VOLUME_1.pumps
+pumps = JuliaBUGS.BUGSModelDef(example.model_def)
 ```
 
 ## Data
 
-The data are a `NamedTuple` with the operation times `t` (thousands of hours), the observed failure counts `x`, and the number of pumps `N`. Calling the model definition with the data builds the model:
+The data are a `NamedTuple` with the operation times `t` (thousands of hours), the observed failure counts `x`, and the number of pumps `N`:
 
 ```@example pumps
-data = (
-    t = [94.3, 15.7, 62.9, 126, 5.24, 31.4, 1.05, 1.05, 2.1, 10.5],
-    x = [5, 1, 5, 14, 3, 19, 1, 1, 4, 22],
-    N = 10
-)
+data = example.data
+```
 
+Calling the model definition with the data builds the model:
+
+```@example pumps
 model = pumps(data)
 ```
 
-All of the classic Volume 1 examples ship with the package in `JuliaBUGS.BUGSExamples` — for each example you get the model definition, the data, the initial values, and (where recorded) the reference results; this one is `JuliaBUGS.BUGSExamples.VOLUME_1.pumps`.
+The model and data come from `JuliaBUGS.BUGSExamples.VOLUME_1.pumps`, which ships with the package.
 
 ## Sampling
 

@@ -35,47 +35,27 @@ therefore extremely vague, and each plate effect `lambda[i, j]` has precision `t
 ```@example salm
 using JuliaBUGS
 
-salm = @bugs begin
-    for i in 1:doses
-        for j in 1:plates
-            y[i, j] ~ dpois(mu[i, j])
-            mu[i, j] = exp(alpha + beta * log(x[i] + 10) + gamma * x[i] + lambda[i, j])
-            lambda[i, j] ~ dnorm(0.0, tau)
-        end
-    end
-    alpha ~ dnorm(0.0, 1.0e-6)
-    beta ~ dnorm(0.0, 1.0e-6)
-    gamma ~ dnorm(0.0, 1.0e-6)
-    tau ~ dgamma(0.001, 0.001)
-    sigma = 1 / sqrt(tau)
-end
+example = JuliaBUGS.BUGSExamples.VOLUME_1.salm
+salm = JuliaBUGS.BUGSModelDef(example.model_def)
 ```
 
 ## Data
 
-The data are small enough to write out in full. `doses` and `plates` give the dimensions of
-the count matrix `y` (six doses by three replicate plates), and `x` holds the six dose levels
-in µg per plate.
+`doses` and `plates` give the dimensions of the count matrix `y` (six doses by three
+replicate plates), and `x` holds the six dose levels in µg per plate.
 
 ```@example salm
-data = (
-    doses = 6,
-    plates = 3,
-    y = [15 21 29;
-         16 18 21;
-         16 26 33;
-         27 41 60;
-         33 38 41;
-         20 27 42],
-    x = [0, 10, 33, 100, 333, 1000]
-)
+data = example.data
+```
 
+Calling the model definition with the data builds the model:
+
+```@example salm
 model = salm(data)
 ```
 
-All of the classic examples ship with the package in `JuliaBUGS.BUGSExamples` — each entry
-bundles the model definition, the data, a set of initial values, and (where available)
-reference results.
+The model and data come from `JuliaBUGS.BUGSExamples.VOLUME_1.salm`, which ships with the
+package.
 
 ## Sampling
 
