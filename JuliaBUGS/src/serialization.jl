@@ -18,6 +18,7 @@ function Serialization.serialize(s::Serialization.AbstractSerializer, model::BUG
             model_def=model.model_def,
             data=model.data,
             evaluation_env=model.evaluation_env,
+            given_params=model.given_params,
             evaluation_mode=model.evaluation_mode,
             compile_options=model.compile_options,
         ),
@@ -67,6 +68,8 @@ function Serialization.deserialize(s::Serialization.AbstractSerializer, ::Type{<
         skip_validation=options.skip_validation,
         eval_module=options.eval_module,
     )
+    # `compile` counts every value in `evaluation_env` as given.
+    model = BUGSModel(model; given_params=state.given_params)
     model = settrans(model, state.transformed)
 
     # Restore the original evaluation mode.
