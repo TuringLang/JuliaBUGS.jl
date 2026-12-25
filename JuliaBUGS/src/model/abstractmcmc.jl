@@ -52,6 +52,61 @@ function AbstractMCMC.sample(
     return _prepare_and_sample(rng, model, sampler, parallel, N, nchains; adtype, kwargs...)
 end
 
+"""
+    draw_initial_params(rng::Random.AbstractRNG, model::BUGSModel)
+
+Return a flat parameter vector to start sampling from.
+Parameters in `model.given_params` keep their values, and the other continuous parameters are drawn uniformly from (-2, 2) in unconstrained space.
+"""
+function draw_initial_params(rng::Random.AbstractRNG, model::BUGSModel)
+    gd = model.graph_evaluation_data
+    given_params = Set(model.given_params)
+    evaluation_env = smart_copy_evaluation_env(model.evaluation_env, model.mutable_symbols)
+    for (i, vn) in enumerate(gd.sorted_nodes)
+        if gd.is_observed_vals[i] ||
+            gd.variable_types[i] in (GeneratedQuantity, FixedParameter)
+            continue
+        end
+        value = gd.node_function_vals[i](evaluation_env, gd.loop_vars_vals[i])
+        if gd.is_stochastic_vals[i]
+            dist = value
+            is_continuous =
+                Distributions.value_support(typeof(dist)) === Distributions.Continuous
+            (vn in given_params || !is_continuous) && continue
+            b_inv = Bijectors.inverse(Bijectors.bijector(dist))
+            unconstrained = 4 .* rand(rng, model.transformed_var_lengths[vn]) .- 2
+            value = b_inv(reconstruct(b_inv, dist, unconstrained))
+        end
+        evaluation_env = BangBang.setindex!!(evaluation_env, value, vn)
+    end
+    return getparams(model, evaluation_env)
+end
+
+"""
+    find_initial_params(rng::Random.AbstractRNG, model::BUGSModelWithGradient)
+
+Call `draw_initial_params` until the log density and its gradient are finite.
+Throw an `ArgumentError` after 1000 draws, or when every value is given and the start is not finite.
+"""
+function find_initial_params(rng::Random.AbstractRNG, model::BUGSModelWithGradient)
+    previous = nothing
+    for _ in 1:1000
+        params = draw_initial_params(rng, model.base_model)
+        # Nothing was drawn, so another attempt would give the same start.
+        params == previous && break
+        logp, gradient = LogDensityProblems.logdensity_and_gradient(model, params)
+        isfinite(logp) && all(isfinite, gradient) && return params
+        previous = params
+    end
+    throw(
+        ArgumentError(
+            "No starting point with a finite log density and gradient was found. " *
+            "Give other initial values to `compile` or `initialize!`, " *
+            "or pass `initial_params` to `sample`.",
+        ),
+    )
+end
+
 # Strip the model wrappers once, so the per-format `gen_chains` methods only need a
 # `BUGSModel` method.
 function JuliaBUGS.gen_chains(

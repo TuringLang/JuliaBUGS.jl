@@ -58,6 +58,53 @@
         @test occursin("adtype", sprint(showerror, caught))
     end
 
+    @testset "sample starts from the given values" begin
+        # The step size is too small to leave the start.
+        function sample_starts(model)
+            starts = Vector{Float64}[]
+            function callback(rng, model, sampler, transition, state, iteration; kwargs...)
+                return iteration == 1 && push!(starts, sort(transition.z.θ))
+            end
+            AbstractMCMC.sample(
+                StableRNG(1234),
+                model,
+                HMC(1e-8, 1),
+                MCMCSerial(),
+                3,
+                3;
+                adtype=AutoReverseDiff(; compile=false),
+                callback,
+                n_adapts=0,
+                progress=false,
+            )
+            return starts
+        end
+
+        model_def = @bugs begin
+            for i in 1:2
+                x[i] ~ dnorm(0, 1.0E-6)
+                y[i] ~ dnorm(x[i], 1)
+            end
+        end
+        data = (; y=[1.0, 2.0])
+        inits = (; x=[50.0, missing])
+        for model in
+            (compile(model_def, data, inits), initialize!(compile(model_def, data), inits))
+            starts = sample_starts(model)
+            @test last.(starts) ≈ fill(50.0, 3)
+            @test allunique(first.(starts))
+            @test all(x -> abs(x) < 2, first.(starts))
+        end
+
+        bounded = @bugs begin
+            a ~ dunif(0, 1)
+            y ~ dunif(0, a)
+        end
+        @test_throws "finite log density" sample_starts(
+            compile(bounded, (; y=0.5), (; a=0.3))
+        )
+    end
+
     @testset "Generation of parameter names" begin
         model_def = @bugs begin
             x[1:2] ~ dmnorm(mu[:], sigma[:, :])

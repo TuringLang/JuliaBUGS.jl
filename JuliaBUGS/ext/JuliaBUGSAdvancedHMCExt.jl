@@ -10,6 +10,7 @@ using JuliaBUGS:
     _require_continuous_gibbs_component,
     getparams,
     initialize!
+using JuliaBUGS.Model: find_initial_params
 using JuliaBUGS.Random
 
 import JuliaBUGS: gibbs_internal, validate_gibbs_component
@@ -42,6 +43,30 @@ function JuliaBUGS.Model._build_model(
             "Sampling with HMC or NUTS requires an explicit AD backend. " *
             "Pass `adtype` to `sample`, or sample a `BUGSModelWithGradient`.",
         ),
+    )
+end
+
+# AdvancedHMC starts from `randn` when `initial_params` is not given.
+function AbstractMCMC.step(
+    rng::Random.AbstractRNG,
+    logdensitymodel::AbstractMCMC.LogDensityModel{<:BUGSModelWithGradient},
+    sampler::AdvancedHMC.AbstractHMCSampler;
+    initial_params=nothing,
+    kwargs...,
+)
+    if isnothing(initial_params)
+        initial_params = find_initial_params(rng, logdensitymodel.logdensity)
+    end
+    return invoke(
+        AbstractMCMC.step,
+        Tuple{
+            Random.AbstractRNG,AbstractMCMC.LogDensityModel,AdvancedHMC.AbstractHMCSampler
+        },
+        rng,
+        logdensitymodel,
+        sampler;
+        initial_params,
+        kwargs...,
     )
 end
 
