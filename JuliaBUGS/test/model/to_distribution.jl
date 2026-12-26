@@ -226,6 +226,18 @@
         end
     end
 
+    @testset "Mooncake gradient of logpdf" begin
+        model_def = @bugs begin
+            x ~ Normal(0, 1)
+            y ~ Normal(x, 1)
+        end
+        d = to_distribution(compile(model_def, (; y=1.5)))
+        gradient = DifferentiationInterface.gradient(
+            v -> logpdf(d, (; x=v[1])), AutoMooncake(; config=nothing), [0.4]
+        )
+        @test gradient ≈ [1.5 - 2 * 0.4]
+    end
+
     @testset "warns only when evaluation_mode is not UseGraph" begin
         model_def = @bugs begin
             x ~ Normal(0, 1)
