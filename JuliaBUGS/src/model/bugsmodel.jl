@@ -285,6 +285,8 @@ The `BUGSModel` object is used for inference and represents the output of compil
 - `marginalization_cache::MC`: Cache for auto-marginalization (lazy, for
   `UseAutoMarginalization` mode). Invalidated when graph structure changes.
 - `mutable_symbols::Set{Symbol}`: Symbols that may be mutated during evaluation.
+- `given_params::Vector{<:VarName}`: Variables whose values came from `compile` or `initialize!`,
+  not from a prior draw.
 - `base_model::base_model_T`: The original model if this is a conditioned model; `nothing` otherwise.
 """
 struct BUGSModel{
@@ -321,6 +323,8 @@ struct BUGSModel{
 
     mutable_symbols::Set{Symbol}
 
+    given_params::Vector{<:VarName}
+
     base_model::base_model_T
 end
 
@@ -340,6 +344,7 @@ function BUGSModel(
     log_density_computation_function::Union{Function,Nothing}=model.log_density_computation_function,
     marginalization_cache::Union{MarginalizationCache,Nothing}=model.marginalization_cache,
     mutable_symbols::Set{Symbol}=model.mutable_symbols,
+    given_params::Vector{<:VarName}=model.given_params,
     model_def::Expr=model.model_def,
     data=model.data,
     compile_options::ModelCompileOptions=model.compile_options,
@@ -361,6 +366,7 @@ function BUGSModel(
         log_density_computation_function,
         marginalization_cache,
         mutable_symbols,
+        given_params,
         base_model,
     )
 end
@@ -409,10 +415,11 @@ function Base.show(io::IO, model::BUGSModel)
     return nothing
 end
 
+# BUGS treats a partially missing initial array as unset.
+is_given(value) = !(value isa AbstractArray ? any(ismissing, value) : ismissing(value))
+
 function initial_value(dist, value)
-    # BUGS treats a partially missing initial array as unset.
-    value isa AbstractArray && any(ismissing, value) && return rand(dist)
-    ismissing(value) && return rand(dist)
+    is_given(value) || return rand(dist)
     value = value isa AbstractArray ? map(identity, value) : value
     # Generated evaluation writes real values into continuous arrays.
     return if Distributions.value_support(typeof(dist)) === Distributions.Continuous
@@ -435,6 +442,7 @@ function BUGSModel(
     untransformed_param_length, transformed_param_length = 0, 0
     untransformed_var_lengths, transformed_var_lengths = Dict{VarName,Int}(),
     Dict{VarName,Int}()
+    given_params = VarName[]
 
     for (i, vn) in enumerate(graph_evaluation_data.sorted_nodes)
         is_stochastic = graph_evaluation_data.is_stochastic_vals[i]
@@ -464,12 +472,15 @@ function BUGSModel(
                     transformed_param_length += transformed_var_lengths[vn]
                 end
 
-                initialization = if haskey(initial_params, AbstractPPL.getsym(vn))
-                    initial_value(dist, AbstractPPL.getvalue(initial_params, vn))
+                given = if haskey(initial_params, AbstractPPL.getsym(vn))
+                    AbstractPPL.getvalue(initial_params, vn)
                 else
-                    rand(dist)
+                    missing
                 end
-                evaluation_env = BangBang.setindex!!(evaluation_env, initialization, vn)
+                is_given(given) && push!(given_params, vn)
+                evaluation_env = BangBang.setindex!!(
+                    evaluation_env, initial_value(dist, given), vn
+                )
             end
         end
     end
@@ -496,6 +507,7 @@ function BUGSModel(
         nothing,  # log_density_computation_function - generated on-demand
         nothing,  # marginalization_cache - generated on-demand
         mutable_symbols,
+        given_params,
         nothing,
     )
 end
@@ -595,6 +607,7 @@ Initialize the model with a NamedTuple of initial values, the values are expecte
 function initialize!(
     model::BUGSModel, initial_params::NamedTuple{<:Any,<:Tuple{Vararg{AllowedValue}}}
 )
+    given_params = VarName[]
     for (i, vn) in enumerate(model.graph_evaluation_data.sorted_nodes)
         is_stochastic = model.graph_evaluation_data.is_stochastic_vals[i]
         is_observed = model.graph_evaluation_data.is_observed_vals[i]
@@ -614,13 +627,14 @@ function initialize!(
             catch _
                 missing
             end
+            is_given(given) && push!(given_params, vn)
             dist = node_function(model.evaluation_env, loop_vars)
             BangBang.@set!! model.evaluation_env = setindex!!(
                 model.evaluation_env, initial_value(dist, given), vn
             )
         end
     end
-    return model
+    return BangBang.setproperty!!(model, :given_params, given_params)
 end
 
 """
@@ -630,7 +644,9 @@ Initialize the model with a vector of initial values, the values can be in trans
 """
 function initialize!(model::BUGSModel, initial_params::AbstractVector)
     evaluation_env, _ = AbstractPPL.evaluate!!(model, initial_params)
-    return BangBang.setproperty!!(model, :evaluation_env, evaluation_env)
+    return BangBang.setproperties!!(
+        model, (; evaluation_env, given_params=model_parameters(model))
+    )
 end
 
 """

@@ -2,6 +2,10 @@
 
 ## 0.18.6
 
+### Bug Fixes
+
+- `sample` with `NUTS` or `HMC` now starts from the values given to `compile` or `initialize!`. Without `initial_params` it ignored them and started from standard normal draws. Parameters with no given value now start from a uniform draw on (-2, 2) in unconstrained space, repeated until the log density and gradient are finite, so draws for a fixed seed change (closes #551).
+
 ### Improvements
 
 - A `BUGSModelDef` now displays as the `@bugs begin ... end` block that defines it, which parses back to the same model. It displayed `BUGSModelDef:` followed by a `quote` block (#597).
