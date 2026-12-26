@@ -6,6 +6,10 @@
 
 - A `BUGSModelDef` now displays as the `@bugs begin ... end` block that defines it, which parses back to the same model. It displayed `BUGSModelDef:` followed by a `quote` block (#597).
 
+### Bug Fixes
+
+- Mooncake can now differentiate the `logpdf` of a `to_distribution` model, which used to throw (#604, closes #603).
+
 ## 0.18.5
 
 ### Bug Fixes
