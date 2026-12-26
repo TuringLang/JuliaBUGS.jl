@@ -89,7 +89,7 @@ Call `draw_initial_params` until the log density and its gradient are finite.
 Throw an `ArgumentError` after 1000 draws, or when every value is given and the start is not finite.
 """
 function find_initial_params(rng::Random.AbstractRNG, model::BUGSModelWithGradient)
-    previous = nothing
+    previous, logp = nothing, -Inf
     for _ in 1:1000
         params = draw_initial_params(rng, model.base_model)
         # Nothing was drawn, so another attempt would give the same start.
@@ -98,11 +98,14 @@ function find_initial_params(rng::Random.AbstractRNG, model::BUGSModelWithGradie
         isfinite(logp) && all(isfinite, gradient) && return params
         previous = params
     end
+    advice = if isfinite(logp)
+        "The log density was finite but its gradient was not, so try another `adtype`."
+    else
+        "Give other initial values to `compile` or `initialize!`, or pass `initial_params` to `sample`."
+    end
     throw(
         ArgumentError(
-            "No starting point with a finite log density and gradient was found. " *
-            "Give other initial values to `compile` or `initialize!`, " *
-            "or pass `initial_params` to `sample`.",
+            "No starting point with a finite log density and gradient was found. $advice"
         ),
     )
 end
