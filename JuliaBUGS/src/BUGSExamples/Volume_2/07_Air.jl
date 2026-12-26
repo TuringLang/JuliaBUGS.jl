@@ -1,16 +1,5 @@
 name = "Air: Berkson measurement error"
 
-model_def = @bugs begin
-    for j in 1:J
-        y[j] ~ dbin(p[j], n[j])
-        p[j] = logistic(theta[1] + theta[2] * X[j])
-        X[j] ~ dnorm(mu[j], tau)
-        mu[j] = alpha + beta * Z[j]
-    end
-    theta[1] ~ dnorm(0.0, 0.001)
-    theta[2] ~ dnorm(0.0, 0.001)
-end
-
 original = """
 model
 {
@@ -39,4 +28,4 @@ reference_results = (
     var"theta[2]" = (mean = 0.0519, std = 0.09807)
 )
 
-air = Example(name, model_def, original, data, inits, inits_alternative, reference_results)
+air = Example(name, original, data, inits, inits_alternative, reference_results)

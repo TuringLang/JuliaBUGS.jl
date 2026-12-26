@@ -1,22 +1,5 @@
 name = "Oxford: smooth fit to log-odds ratios"
 
-model_def = @bugs begin
-    for i in 1:K
-        r0[i] ~ dbin(p0[i], n0[i])
-        r1[i] ~ dbin(p1[i], n1[i])
-        p0[i] = logistic(mu[i])
-        p1[i] = logistic(mu[i] + logPsi[i])
-        logPsi[i] = alpha + beta1 * year[i] + beta2 * (year[i] * year[i] - 22) + b[i]
-        b[i] ~ dnorm(0, tau)
-        mu[i] ~ dnorm(0.0, 1.0e-6)
-    end
-    alpha ~ dnorm(0.0, 1.0e-6)
-    beta1 ~ dnorm(0.0, 1.0e-6)
-    beta2 ~ dnorm(0.0, 1.0e-6)
-    tau ~ dgamma(0.001, 0.001)
-    sigma = 1 / sqrt(tau)
-end
-
 original = """
 model {
     for (i in 1 : K) {
@@ -88,4 +71,4 @@ inits_alternative = (
 reference_results = nothing
 
 oxford = Example(
-    name, model_def, original, data, inits, inits_alternative, reference_results)
+    name, original, data, inits, inits_alternative, reference_results)

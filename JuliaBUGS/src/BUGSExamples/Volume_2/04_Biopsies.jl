@@ -1,17 +1,5 @@
 name = "Biopsies: discrete variable latent class model"
 
-model_def = @bugs begin
-    for i in 1:ns
-        nbiops[i] = sum(biopsies[i, :])
-        var"true"[i] ~ dcat(p[:])
-        biopsies[i, 1:4] ~ dmulti(error[var"true"[i], :], nbiops[i])
-    end
-    error[2, 1:2] ~ ddirich(prior[1:2])
-    error[3, 1:3] ~ ddirich(prior[1:3])
-    error[4, 1:4] ~ ddirich(prior[1:4])
-    p[1:4] ~ ddirich(prior[:]) # prior for p
-end
-
 original = """
 model
 {
@@ -219,4 +207,4 @@ reference_results = (
 )
 
 biopsies = Example(
-    name, model_def, original, data, inits, inits_alternative, reference_results)
+    name, original, data, inits, inits_alternative, reference_results)
