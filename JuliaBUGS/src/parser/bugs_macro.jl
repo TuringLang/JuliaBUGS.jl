@@ -163,8 +163,17 @@ end
 function _bugs_string_input(
     prog::String, replace_period::Bool=true, no_enclosure::Bool=false
 )
-    ps = ProcessState(prog, replace_period; emit_text=false)
-    expr = process_toplevel!(ps, no_enclosure)
+    _, expr = translate(prog, replace_period, no_enclosure)
+    Base.remove_linenums!(expr)
     warn_cumulative_density_deviance(expr)
-    return expr
+    return MacroTools.postwalk(expr) do ex
+        if Meta.isexpr(ex, :(=)) && Meta.isexpr(ex.args[1], :call)
+            # Julia reads logit(p) = x as a function definition with a block body.
+            link, lhs = ex.args[1].args
+            return Expr(:(=), lhs, Expr(:call, inverse_link(link), only(ex.args[2].args)))
+        elseif Meta.isexpr(ex, :call) && ex.args[1] === :step
+            ex.args[1] = :_step
+        end
+        return ex
+    end
 end

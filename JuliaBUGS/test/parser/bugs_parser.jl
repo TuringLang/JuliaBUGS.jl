@@ -27,14 +27,14 @@ end
         @testset "process_toplevel!" begin
             # Test 1: Enclosure
             ps = ProcessState("model { }")
-            @test process_toplevel!(ps) == Expr(:block)
+            process_toplevel!(ps)
             @test peek(ps) == K"EndMarker"
         end
 
         @testset "process_indexing!" begin
             # Test 1
             ps = ProcessState("[1, 2, 3]")
-            @test process_indexing!(ps, :x) == :(x[1, 2, 3])
+            process_indexing!(ps)
             @test to_julia_program(ps) == "[1, 2, 3]"
             @test peek(ps) == K"EndMarker"
         end
@@ -54,7 +54,7 @@ end
 
             # Test 3: Variable with indexing
             ps = ProcessState("a.b.c[1, 2, 3]", false)
-            @test process_variable!(ps) == :(var"a.b.c"[1, 2, 3])
+            process_variable!(ps)
             @test to_julia_program(ps) == "var\"a.b.c\"[1, 2, 3]"
             @test peek(ps) == K"EndMarker"
         end
@@ -62,7 +62,7 @@ end
         @testset "process_expression!" begin
             # Test 1
             ps = ProcessState("a + b")
-            @test process_expression!(ps) == :(a + b)
+            process_expression!(ps)
             @test to_julia_program(ps) == "a + b"
             @test peek(ps) == K"EndMarker"
         end
@@ -70,7 +70,7 @@ end
         @testset "process_indexing!" begin
             # Test 1: implicit indexing
             ps = ProcessState("[, 3]")
-            @test process_indexing!(ps, :x) == :(x[:, 3])
+            process_indexing!(ps)
             @test to_julia_program(ps) == "[:, 3]"
             @test peek(ps) == K"EndMarker"
         end
@@ -78,7 +78,7 @@ end
         @testset "process_tilde_rhs!(ps)" begin
             # Test 1: Truncated and Censoring expression
             ps = ProcessState("dflat()T(-1000, a[2])")
-            @test process_tilde_rhs!(ps) == :(truncated(dflat(), -1000, a[2]))
+            process_tilde_rhs!(ps)
             @test to_julia_program(ps) == " truncated(dflat(), -1000, a[2])"
             @test peek(ps) == K"EndMarker"
         end
@@ -86,25 +86,25 @@ end
         @testset "process_assignment!" begin
             # Test 1: Trivial assignment
             ps = ProcessState("a <- 1")
-            @test process_assignment!(ps) == :(a = 1)
+            process_assignment!(ps)
             @test to_julia_program(ps) == "a = 1"
             @test peek(ps) == K"EndMarker"
 
             # Test 2: Assignment with indexing
             ps = ProcessState("a.b.c[1, 2, 3] <- 1")
-            @test process_assignment!(ps) == :(a_b_c[1, 2, 3] = 1)
+            process_assignment!(ps)
             @test to_julia_program(ps) == "a_b_c[1, 2, 3] = 1"
             @test peek(ps) == K"EndMarker"
 
             # Test 3
             ps = ProcessState("x = 1+12")
-            @test process_assignment!(ps) == :(x = 1 + 12)
+            process_assignment!(ps)
             @test to_julia_program(ps) == "x = 1+12"
             @test peek(ps) == K"EndMarker"
 
             # Test 4: Tilde assignment
             ps = ProcessState("alpha[i] ~ dnorm(alpha.c, alpha.tau)")
-            @test process_assignment!(ps) == :(alpha[i] ~ dnorm(alpha_c, alpha_tau))
+            process_assignment!(ps)
             @test to_julia_program(ps) == "alpha[i] ~ dnorm(alpha_c, alpha_tau)"
             @test peek(ps) == K"EndMarker"
         end
@@ -112,9 +112,7 @@ end
         @testset "process_for!" begin
             # Test 1
             ps = ProcessState("for (i in 1:10) { a[i] <- 1 }")
-            @test process_for!(ps) == MacroTools.@q for i in 1:10
-                a[i] = 1
-            end
+            process_for!(ps)
             @test to_julia_program(ps) == "for   i in 1:10    a[i] = 1  end" # extra whitespace is inserted
             @test peek(ps) == K"EndMarker"
         end
@@ -205,6 +203,8 @@ end
             ("x <- a + b + (c + d)", :(x = a + b + (c + d))),
             ("x <- a # comment\n + b\n-2", :(x = a + b - 2)),
             ("x <- - # comment\n a^2", :(x = -(a^2))),
+            ("x <- a * - - # comment\n b", :(x = a * -(-b))),
+            ("x <- a[1 # comment\n :2, 3: # comment\n 4]", :(x = a[1:2, 3:4])),
             ("x <- f(a[i -1,:],)", :(x = f(a[i - 1, :]))),
         ]
             input = "model { $source }"
@@ -215,6 +215,10 @@ end
         input = "model { x <- $(typemin(Int)); y ~ dnorm(x, 1) }"
         model = compile(JuliaBUGS.Parser._bugs_string_input(input), (; y=0.0))
         @test model.evaluation_env.x === typemin(Int)
+
+        definition = @bugs "model { x <- a # note\n + b\n y ~ dnorm(x, 1) }"
+        model = compile(definition, (; a=2.0, b=3.0, y=5.0))
+        @test model.evaluation_env.x == 5.0
 
         @test (@bugs "model { logit(p[i]) <--x^2 y ~ dnorm(p[i], 1) T(,2) }").model_def ==
             MacroTools.@q begin
@@ -279,6 +283,8 @@ end
         @test parse_bugs("model{
             for(i in 1:10){a[i] <- 1}
         }") == ref_rst
+        @test parse_bugs("model{for(i # index\n in 1\n : # bound\n 10){a[i] <- 1}}") ==
+            ref_rst
     end
 
     @testset "Truncation and Censoring" begin

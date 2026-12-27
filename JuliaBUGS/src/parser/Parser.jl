@@ -25,9 +25,14 @@ If `true`, the parse will not enforce the requirement that the program body to b
 
 """
 function to_julia_program(prog::String, replace_period=true, no_enclosure=false)
+    return first(translate(prog, replace_period, no_enclosure))
+end
+
+function translate(prog, replace_period, no_enclosure)
     ps = ProcessState(prog, replace_period)
     process_toplevel!(ps, no_enclosure)
-    return to_julia_program(ps)
+    program = to_julia_program(ps)
+    return program, JuliaSyntax.parsestmt(Expr, program)
 end
 
 export to_julia_program
