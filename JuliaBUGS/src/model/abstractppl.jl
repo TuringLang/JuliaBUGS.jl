@@ -23,8 +23,9 @@ import AbstractPPL: condition, decondition, evaluate!!, fix, unfix
     condition(model::BUGSModel, conditioning_spec)
 
 Create a new model by conditioning on specified variables with given values.
-The returned model uses `UseGraph` evaluation mode. To use optimized log density
-computation, call `set_evaluation_mode(model, UseGeneratedLogDensityFunction())`.
+The returned model uses `UseGraph` evaluation mode. For repeated log-density
+calls, select `UseGraphPlan()` or `UseGeneratedLogDensityFunction()` on the
+returned model with `set_evaluation_mode`.
 
 # Arguments
 - `model::BUGSModel`: The model to condition
@@ -986,6 +987,10 @@ function regenerate_log_density_function(model::BUGSModel; force::Bool=false)
     )
     # Always refresh graph_evaluation_data from regeneration helper (it may refine ordering)
     model = BangBang.setproperty!!(model, :graph_evaluation_data, updated_graph_eval_data)
+    if model.evaluation_mode isa UseGraphPlan
+        # A new graph order changes the flat parameter offsets in the plan.
+        model = set_evaluation_mode(model, UseGraphPlan())
+    end
 
     if isnothing(new_fn)
         # Cannot generate compiled function; leave as-is

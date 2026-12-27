@@ -205,6 +205,21 @@ struct UseGeneratedLogDensityFunction <: EvaluationMode end
 struct UseGraph <: EvaluationMode end
 struct UseAutoMarginalization <: EvaluationMode end
 
+"""
+    UseGraphPlan()
+
+Prepare a typed schedule from the compiled graph for repeated log-density calls.
+This preserves the current graph's parameter order and works in either parameter
+space. Use `set_evaluation_mode(model, UseGraphPlan())` to build the schedule.
+"""
+struct UseGraphPlan{P,F} <: EvaluationMode
+    plan::P
+    evaluate::F
+end
+
+UseGraphPlan() = UseGraphPlan(nothing, nothing)
+Base.show(io::IO, ::UseGraphPlan) = print(io, "UseGraphPlan()")
+
 struct ModelCompileOptions
     skip_validation::Bool
     eval_module::Module
@@ -228,7 +243,7 @@ The `BUGSModel` object is used for inference and represents the output of compil
 - `evaluation_env::T`: A `NamedTuple` containing values of variables in the model (constrained space).
 - `transformed::Bool`: Whether model parameters are in the transformed (unconstrained) space.
 - `evaluation_mode::EMT`: The mode for evaluating the log-density
-  (`UseGeneratedLogDensityFunction`, `UseGraph`, or `UseAutoMarginalization`).
+  (`UseGeneratedLogDensityFunction`, `UseGraph`, `UseGraphPlan`, or `UseAutoMarginalization`).
 - `untransformed_param_length::Int`: Length of parameters vector in constrained space.
 - `transformed_param_length::Int`: Length of parameters vector in unconstrained space.
 - `untransformed_var_lengths::Dict{<:VarName,Int}`: Variable lengths in constrained space.
@@ -708,7 +723,9 @@ function settrans(model::BUGSModel, bool::Bool=(!(model.transformed)))
             "Please use `set_evaluation_mode(model, UseGraph())` before switching to untransformed mode.",
         )
     end
-    return BangBang.setproperty!!(model, :transformed, bool)
+    rebuild = model.evaluation_mode isa UseGraphPlan && model.transformed != bool
+    model = BangBang.setproperty!!(model, :transformed, bool)
+    return rebuild ? set_evaluation_mode(model, UseGraphPlan()) : model
 end
 
 """
@@ -723,6 +740,8 @@ Possible modes are:
   switching to this mode. If generation fails, a warning is issued and the mode defaults to `UseGraph()`.
 - `UseGraph()`: Computes the log-density by traversing the model's graph structure. This is always
   available but might be slower.
+- `UseGraphPlan()`: Groups graph nodes into typed batches, keeping graph parameter order
+  and supporting transformed and untransformed parameters. Use with Mooncake for AD.
 
 # Arguments
 - `model::BUGSModel`: The BUGS model instance.
@@ -739,7 +758,9 @@ model_with_generated_eval = set_evaluation_mode(model, UseGeneratedLogDensityFun
 ```
 """
 function set_evaluation_mode(model::BUGSModel, mode::EvaluationMode)
-    if mode isa UseGeneratedLogDensityFunction
+    if mode isa UseGraphPlan
+        mode = _prepare_graph_plan(model)
+    elseif mode isa UseGeneratedLogDensityFunction
         if !model.transformed
             error(
                 "Cannot use `UseGeneratedLogDensityFunction` with untransformed model. " *
@@ -749,6 +770,11 @@ function set_evaluation_mode(model::BUGSModel, mode::EvaluationMode)
         end
         # Lazily generate log density function if not already present
         if isnothing(model.log_density_computation_function)
+            # Source generation can reorder the graph. Discard an outgoing
+            # plan now to avoid rebuilding it for a mode we are leaving.
+            if model.evaluation_mode isa UseGraphPlan
+                model = set_evaluation_mode(model, UseGraph())
+            end
             model = regenerate_log_density_function(model)
             if isnothing(model.log_density_computation_function)
                 @warn(

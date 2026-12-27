@@ -12,6 +12,10 @@ mutable struct _OpaqueClosureFunction{F} <: Function
     lock::ReentrantLock
 end
 
+function _OpaqueClosureFunction(source)
+    return _OpaqueClosureFunction(source, nothing, Dict{Type,Any}(), ReentrantLock())
+end
+
 function _prepare_opaque_closure(f::_OpaqueClosureFunction, signature::Type{<:Tuple})
     return lock(f.lock) do
         get!(f.specializations, signature) do
@@ -60,7 +64,7 @@ function _make_opaque_closure(
         Expr(Symbol("hygienic-scope"), function_expr, eval_module)
     end
     source = Core.eval(owner_module, expr)
-    return _OpaqueClosureFunction(source, nothing, Dict{Type,Any}(), ReentrantLock())
+    return _OpaqueClosureFunction(source)
 end
 
 _opaque_source(f) = f
@@ -69,6 +73,10 @@ _opaque_source(f::_OpaqueClosureFunction) = f.source
 function _prepare_opaque_gradient(adtype, model, x)
     Model._supports_mutation(adtype) ||
         return Model._prepare_logdensity_gradient(adtype, model, x)
+    # A graph plan already contains ordinary node functions and no opaque caches.
+    if model.evaluation_mode isa Model.UseGraphPlan
+        return Base.invokelatest(Model._prepare_logdensity_gradient, adtype, model, x)
+    end
     # Mooncake and Enzyme see ordinary functions; the base model retains its caches.
     gd = model.graph_evaluation_data
     gd = @set gd.node_function_vals = map(_opaque_source, gd.node_function_vals)

@@ -17,6 +17,38 @@ end
         Base.invokelatest(LogDensityProblems.logdensity, model, params)
 end
 
+@testset "Updated observations and fixed parameters survive a round trip" begin
+    program = @bugs begin
+        for i in 1:3
+            x[i] ~ dnorm(0, 1)
+        end
+        y ~ dnorm(x[1] + x[2] + x[3], 1)
+    end
+    model = compile(program, (; y=0.3), (; x=[0.1, 0.2, -0.2]))
+    model = AbstractPPL.fix(model, Dict(@varname(x[2]) => 0.7))
+    model = JuliaBUGS.set_observed_values!(model, Dict(@varname(y) => -0.5))
+    generated = JuliaBUGS.set_evaluation_mode(
+        model, JuliaBUGS.UseGeneratedLogDensityFunction()
+    )
+    for original in (
+        model,
+        generated,
+        JuliaBUGS.set_evaluation_mode(model, JuliaBUGS.UseGraphPlan()),
+        JuliaBUGS.set_evaluation_mode(generated, JuliaBUGS.UseGraphPlan()),
+    )
+        io = IOBuffer()
+        serialize(io, original)
+        restored = deserialize(seekstart(io))
+        @test JuliaBUGS.fixed_parameters(restored) == [@varname(x[2])]
+        @test JuliaBUGS.model_parameters(restored) == JuliaBUGS.model_parameters(original)
+        @test isequal(restored.evaluation_env, original.evaluation_env)
+        x = JuliaBUGS.getparams(original)
+        @test LogDensityProblems.dimension(restored) == length(x) == 2
+        @test LogDensityProblems.logdensity(restored, x) ≈
+            LogDensityProblems.logdensity(original, x)
+    end
+end
+
 @testset "serialization" begin
     (; model_def, data) = JuliaBUGS.BUGSExamples.rats
     model = compile(model_def, data)

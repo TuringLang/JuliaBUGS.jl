@@ -18,6 +18,7 @@ using Random
 
 include("utils.jl")
 include("bugsmodel.jl")
+include("graph_plan.jl")
 include("evaluation.jl")
 include("abstractppl.jl")
 include("logdensityproblems.jl")
@@ -34,7 +35,7 @@ export VariableType, Observation, ModelParameter, TransformedParameter, Generate
 export FixedParameter
 
 # Evaluation mode types
-export UseGraph, UseGeneratedLogDensityFunction, UseAutoMarginalization
+export UseGraph, UseGraphPlan, UseGeneratedLogDensityFunction, UseAutoMarginalization
 
 # Gradient wrapper
 export BUGSModelWithGradient

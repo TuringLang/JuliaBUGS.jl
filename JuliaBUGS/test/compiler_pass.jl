@@ -287,3 +287,243 @@ end
         @test_throws ErrorException compile(model, (;))
     end
 end
+
+@testset "Lexical loop bindings and nested selectors" begin
+    density(m) = LogDensityProblems.logdensity(m, JuliaBUGS.getparams(m))
+    plan(m) = JuliaBUGS.set_evaluation_mode(m, JuliaBUGS.UseGraphPlan())
+
+    @testset "A self-read is different from a possible index" begin
+        scalar = @bugs begin
+            x ~ dnorm(x, 1)
+        end
+        @test_throws ArgumentError compile(scalar, (;), (; x=1.0))
+        indexed = @bugs begin
+            x[1] ~ dnorm(0, 1)
+            x[2] ~ dnorm(sum(x[1:2]), 1)
+        end
+        @test_throws ArgumentError compile(indexed, (;), (; x=[1.0, 2.0]))
+        dynamic = @bugs begin
+            z ~ dcat(p[1:2])
+            x[1] ~ dnorm(0, 1)
+            x[2] ~ dnorm(0, 1)
+            x[3] ~ dnorm(x[z], 1)
+            y ~ dnorm(x[3], 1)
+        end
+        graph = compile(dynamic, (; p=[0.3, 0.7], y=1.0), (; z=1, x=[1.0, 2.0, 3.0]))
+        @test graph.g[@varname(x[3])].may_read_initial
+        planned = plan(graph)
+        _, copies = JuliaBUGS.Model._plan_workspace(planned, (:x,))
+        @test copies == (:x,)
+        @test density(planned) ≈ density(graph)
+    end
+
+    @testset "A counter shadows a data name only inside its loop" begin
+        # The last statement has the same syntax but reads i from the data.
+        def = @bugs begin
+            for i in 1:3
+                y[i] ~ dnorm(i, 1)
+            end
+            y[i] ~ dnorm(i, 1)
+        end
+        graph = compile(def, (; i=4, y=[1.0, 2.0, 3.0, 4.0]))
+        @test density(graph) ≈ -2log(2π)
+        @test density(plan(graph)) ≈ -2log(2π)
+    end
+
+    @testset "Only reachable fixed-table values can be read" begin
+        # A dependency on every x would introduce the false edge x[4] -> x[3].
+        def = @bugs begin
+            z ~ dcat(p[1:2])
+            x[1] ~ dnorm(0, 1)
+            x[2] ~ dnorm(0, 1)
+            x[3] ~ dnorm(x[b[z]], 1)
+            x[4] ~ dnorm(x[3], 1)
+            y ~ dnorm(x[4], 1)
+        end
+        x = [1.0, 2.0, 3.0, 4.0]
+        for z in (1, 2)
+            data = (; p=[0.2, 0.8], b=[2, 1], y=2.0)
+            graph = compile(def, data, (; z, x))
+            @test Set(MetaGraphsNext.inneighbor_labels(graph.g, @varname(x[3]))) ==
+                Set([@varname(z), @varname(x[1]), @varname(x[2])])
+            residuals = (x[1], x[2], x[3] - x[data.b[z]], x[4] - x[3], data.y - x[4])
+            expected = log(data.p[z]) - (5log(2π) + sum(abs2, residuals)) / 2
+            @test density(graph) ≈ expected
+            @test density(plan(graph)) ≈ expected
+        end
+    end
+
+    @testset "Two subscripts with one common selector" begin
+        paired = @bugs begin
+            z ~ dcat(p[1:2])
+            a[1, 2] ~ dnorm(0, 1)
+            a[2, 1] ~ dnorm(0, 1)
+            m ~ dnorm(a[b[z], c[z]], 1)
+            a[1, 1] ~ dnorm(m, 1)
+            a[2, 2] ~ dnorm(m, 1)
+            y ~ dnorm(a[1, 1] + a[2, 2], 1)
+        end
+        # The third position in c has no counterpart in b. A read of
+        # either diagonal element would form a cycle.
+        data = (; p=[0.7, 0.3], y=0.2, b=[2, 1], c=[1, 2, 1])
+        a = [1.0 2.0; 3.0 4.0]
+        m = -1.0
+        for z in 1:2
+            graph = compile(paired, data, (; z, a, m))
+            @test Set(MetaGraphsNext.inneighbor_labels(graph.g, @varname(m))) ==
+                Set([@varname(z), @varname(a[1, 2]), @varname(a[2, 1])])
+            r = (
+                a[1, 2],
+                a[2, 1],
+                m - a[data.b[z], data.c[z]],
+                a[1, 1] - m,
+                a[2, 2] - m,
+                data.y - a[1, 1] - a[2, 2],
+            )
+            expected = log(data.p[z]) - (6log(2π) + sum(abs2, r)) / 2
+            @test density(plan(graph)) ≈ density(graph) ≈ expected
+        end
+        # z=1 selects a valid cell, yet z=2 would require a diagonal.
+        @test_throws "contains at least one loop" compile(
+            paired, (; data..., c=[1, 1]), (; z=1, a, m)
+        )
+
+        subscripts = @bugs begin
+            for i in 1:2
+                z[i] ~ dcat(p[1:2])
+                for j in 1:2
+                    a[i, j] ~ dnorm(0, 1)
+                end
+                y[i] ~ dnorm(a[z[i], z[i]], 1)
+            end
+            v ~ dnorm(a[z[1], z[2]], 1)
+            w ~ dnorm(a[z[1], b[z[1]]], 1)
+        end
+        graph = compile(
+            subscripts, (; data..., y=[0.4, 0.8], v=0.9, w=0.3), (; a, z=[1, 2])
+        )
+        parents(vn) = Set(MetaGraphsNext.inneighbor_labels(graph.g, vn))
+        for i in 1:2
+            @test parents(@varname(y[i])) ==
+                Set([@varname(z[i]), @varname(a[1, 1]), @varname(a[2, 2])])
+        end
+        @test parents(@varname(v)) == Set([
+            @varname(z[1]),
+            @varname(z[2]),
+            @varname(a[1, 1]),
+            @varname(a[1, 2]),
+            @varname(a[2, 1]),
+            @varname(a[2, 2])
+        ])
+        @test parents(@varname(w)) ==
+            Set([@varname(z[1]), @varname(a[1, 2]), @varname(a[2, 1])])
+        @test density(plan(graph)) ≈ density(graph)
+    end
+
+    @testset "An observed index table can change" begin
+        def = @bugs begin
+            z ~ dcat(p[1:2])
+            for i in 1:2
+                b[i] ~ dcat(p[1:2])
+                x[i] ~ dnorm(0, 1)
+            end
+            y ~ dnorm(x[b[z]], 1)
+        end
+        graph = compile(def, (; p=[0.5, 0.5], b=[1, 1], y=0.0), (; z=2, x=[1.0, 2.0]))
+        parents = Set(MetaGraphsNext.inneighbor_labels(graph.g, @varname(y)))
+        @test @varname(x[2]) in parents
+        planned = plan(graph)
+        before = density(planned)
+        updated = JuliaBUGS.set_observed_values!(planned, Dict(@varname(b[2]) => 2))
+        @test density(updated) ≈ before - 1.5
+    end
+
+    @testset "Nested table images retain only reachable rows and columns" begin
+        def = @bugs begin
+            z ~ dcat(p[1:2])
+            k ~ dcat(p[1:2])
+            x[1] ~ dnorm(0, 1)
+            x[2] ~ dnorm(0, 1)
+            x[3] ~ dnorm(x[b[c[z], k]], 1)
+            x[4] ~ dnorm(x[3], 1)
+            y ~ dnorm(x[4], 1)
+        end
+        x = [1.0, 2.0, 3.0, 4.0]
+        for z in (1, 2)
+            # Row three and column two would introduce x[4] -> x[3].
+            data = (; p=[0.3, 0.7], k=1, c=[2, 1], b=[2 4; 1 4; 4 4], y=1.0)
+            graph = compile(def, data, (; z, x))
+            parents = Set(MetaGraphsNext.inneighbor_labels(graph.g, @varname(x[3])))
+            @test parents == Set([@varname(z), @varname(x[1]), @varname(x[2])])
+            data.b[1, 1] = 4
+            data.c[1] = 3
+            @test graph.evaluation_env.b[1, 1] == 2
+            @test graph.evaluation_env.c[1] == 2
+            expected =
+                log(data.p[z] * data.p[1]) - (5log(2π) + 1 + 4 + (3 - z)^2 + 1 + 9) / 2
+            @test density(graph) ≈ expected
+            m = plan(graph)
+            @test density(m) ≈ expected
+            @test_throws ArgumentError JuliaBUGS.set_observed_values!(
+                m, Dict(@varname(k) => 2)
+            )
+        end
+    end
+
+    @testset "An observed index used at compile time determines the target" begin
+        def = @bugs begin
+            z ~ dcat(p[1:2])
+            x[1] ~ dnorm(0, 1)
+            x[2] ~ dnorm(0, 1)
+            y[1] ~ dnorm(x[z], 1)
+        end
+        example(z) = compile(def, (; z, p=[0.5, 0.5], y=[0.0]), (; x=[1.0, 2.0]))
+        graph = example(1)
+        @test JuliaBUGS.model_parameters(graph) == [@varname(x[1])]
+        @test JuliaBUGS.model_parameters(example(2)) == [@varname(x[2])]
+        for Mode in (
+            JuliaBUGS.UseGraph,
+            JuliaBUGS.UseGraphPlan,
+            JuliaBUGS.UseGeneratedLogDensityFunction,
+        )
+            m = JuliaBUGS.set_evaluation_mode(graph, Mode())
+            @test m.evaluation_mode isa Mode
+            @test_throws ArgumentError JuliaBUGS.set_observed_values!(
+                m, Dict(@varname(y[1]) => 4.0, @varname(z) => 2)
+            )
+            @test m.evaluation_env.y == [0.0]
+            @test JuliaBUGS.set_observed_values!(
+                m, Dict(@varname(z) => 1)
+            ).evaluation_env.z == 1
+        end
+    end
+
+    @testset "Changing an observation refreshes its folded dependents" begin
+        def = @bugs begin
+            for i in 1:2
+                d[i] ~ dnorm(0, 1)
+            end
+            shift = d[1] + 1
+            z ~ dnorm(shift, 1)
+        end
+        fresh = compile(def, (; d=[3.0, 2.0], z=1.0))
+        graph = compile(def, (; d=[1.0, 2.0], z=1.0))
+        for Mode in (
+            JuliaBUGS.UseGraph,
+            JuliaBUGS.UseGraphPlan,
+            JuliaBUGS.UseGeneratedLogDensityFunction,
+        )
+            base = JuliaBUGS.set_evaluation_mode(graph, Mode())
+            updated = JuliaBUGS.set_observed_values!(base, Dict(@varname(d[1]) => 3.0))
+            @test updated.evaluation_mode isa Mode
+            @test updated.evaluation_env.shift == 4.0
+            @test density(updated) ≈ density(fresh)
+            @test base.evaluation_env.shift == 2.0
+            @test base.evaluation_env.d == [1.0, 2.0]
+        end
+        m = plan(graph)
+        @test JuliaBUGS.set_observed_values!(
+            m, Dict(@varname(d[2]) => 0.0)
+        ).evaluation_env.d == [1.0, 0.0]
+    end
+end
