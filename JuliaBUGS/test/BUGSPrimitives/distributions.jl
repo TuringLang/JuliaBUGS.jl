@@ -4,6 +4,13 @@
         -0.421554 1.0 0.447138
         0.15512 0.447138 1.0
     ]
+    for T in (Float32, Float64)
+        precision = T.(A)
+        covariance = JuliaBUGS.BUGSPrimitives._inv(Distributions.PDMat(precision))
+        @test eltype(covariance) === T
+        @test covariance ≈ inv(precision)
+        @test precision == T.(A)
+    end
     A_tracked = ReverseDiff.track(A)
     @test_throws PosDefException inv(Distributions.PDMat(A_tracked))
     @test map(x -> x.value, JuliaBUGS.BUGSPrimitives._inv(Distributions.PDMat(A_tracked))) ≈

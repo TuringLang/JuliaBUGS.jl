@@ -18,6 +18,10 @@ function analyze_block(
         elseif Meta.isexpr(statement, :for)
             loop_var, lb, ub, body = decompose_for_expr(statement)
             env = merge(pass.env, loop_vars)
+            if pass isa AddEdges
+                _structural_inputs!(pass, lb, env, loop_vars)
+                _structural_inputs!(pass, ub, env, loop_vars)
+            end
             lb = Int(simple_arithmetic_eval(env, lb))
             ub = Int(simple_arithmetic_eval(env, ub))
             if lb > ub
@@ -408,8 +412,10 @@ function CheckRepeatedAssignments(
     stochastic_assignment_trackers = Dict{Symbol,BitArray}()
 
     for v in logical_arrays
-        # `v` can't be in data
-        logical_assignment_trackers[v] = falses(non_data_array_sizes[v]...)
+        # A missing cell may have a logical definition even when a
+        # different cell of the same array was supplied as data.
+        dims = v in data_vars ? size(data[v]) : non_data_array_sizes[v]
+        logical_assignment_trackers[v] = falses(dims...)
     end
 
     for v in stochastic_arrays
@@ -598,13 +604,27 @@ function evaluate_and_track_dependencies(var::Symbol, env)
         return env[var], ()
     end
 end
-function evaluate_and_track_dependencies(var::Expr, env)
+evaluate_and_track_dependencies(var, env, pass, bound) =
+    evaluate_and_track_dependencies(var, env)
+function evaluate_and_track_dependencies(var::Expr, env, pass=nothing, bound=(;))
     dependencies = []
     if Meta.isexpr(var, :ref)
         v, indices... = var.args
         for i in eachindex(indices)
-            ret = evaluate_and_track_dependencies(indices[i], env)
+            ret = evaluate_and_track_dependencies(indices[i], env, pass, bound)
             index = ret[1]
+            # A resolved subscript into an array with unknown entries can
+            # determine which vertices and parameter spans will be needed.
+            if !isnothing(pass) &&
+                (is_resolved(index) || index isa UnitRange{Int}) &&
+                Missing <: eltype(env[v])
+                _structural_inputs!(pass, indices[i], env, bound)
+            elseif !isnothing(pass) && ismissing(index) && Meta.isexpr(indices[i], :ref)
+                # This access has just been analyzed. Its final dependency
+                # records the possible positions in the inner table, even
+                # when it contains another stochastic subscript.
+                index = _table_domain(pass, indices[i], ret[2], axes(env[v], i), env, bound)
+            end
             indices[i] = index isa Float64 ? Int(index) : index
             dependencies = union!(dependencies, ret[2])
         end
@@ -623,23 +643,15 @@ function evaluate_and_track_dependencies(var::Expr, env)
                 push!(dependencies, (v, indices...))
             end
         else
-            push!(
-                dependencies,
-                (
-                    v,
-                    [
-                        is_resolved(index) ? index : 1:size(env[v])[i] for
-                        (i, index) in enumerate(indices)
-                    ]...,
-                ),
-            )
+            access = _read_candidates(v, indices, var, env[v], pass)
+            push!(dependencies, isnothing(pass) ? access : _PossibleRead(access))
         end
         return missing, Tuple(dependencies)
     elseif Meta.isexpr(var, :call)
         f, args... = var.args
         value = nothing
         for i in eachindex(args)
-            ret = evaluate_and_track_dependencies(args[i], env)
+            ret = evaluate_and_track_dependencies(args[i], env, pass, bound)
             args[i] = ret[1]
             union!(dependencies, ret[2])
         end
@@ -656,6 +668,26 @@ function evaluate_and_track_dependencies(var::Expr, env)
     end
 end
 
+# Ordinary expression keys can equate 1 and 1.0. Such literals may
+# dispatch to different Julia methods. Require identical leaves too.
+struct _NodeExpr
+    expr::Expr
+end
+_same_node_expr(x, y) = x === y
+function _same_node_expr(x::Expr, y::Expr)
+    return x === y || (
+        x.head === y.head &&
+        length(x.args) == length(y.args) &&
+        all(i -> _same_node_expr(x.args[i], y.args[i]), eachindex(x.args))
+    )
+end
+Base.:(==)(x::_NodeExpr, y::_NodeExpr) = _same_node_expr(x.expr, y.expr)
+Base.hash(x::_NodeExpr, h::UInt) = hash(x.expr, h)
+
+const _NodeFunctions = Dict{
+    Tuple{_NodeExpr,Tuple{Vararg{Symbol}}},Tuple{Tuple{Vararg{Symbol}},Expr,Any}
+}
+
 """
     AddVertices
 
@@ -671,11 +703,13 @@ mutable struct AddVertices <: CompilerPass
     const env::NamedTuple
     const g::MetaGraph
     vertex_id_tracker::NamedTuple
-    const f_dict::Dict{Expr,Tuple{Tuple{Vararg{Symbol}},Expr,Any}}
+    const f_dict::_NodeFunctions
     const eval_module::Module
 end
 
-function AddVertices(model_def::Expr, eval_env::NamedTuple, eval_module::Module=Main)
+function AddVertices(
+    model_def::Expr, eval_env::NamedTuple, eval_module::Module=Main; compile_nodes=true
+)
     g = MetaGraph(DiGraph(); label_type=VarName, vertex_data_type=NodeInfo)
     vertex_id_tracker = Dict{Symbol,Any}()
     for (k, v) in pairs(eval_env)
@@ -686,13 +720,8 @@ function AddVertices(model_def::Expr, eval_env::NamedTuple, eval_module::Module=
         end
     end
 
-    f_dict = build_node_functions(
-        model_def,
-        eval_env,
-        Dict{Expr,Tuple{Tuple{Vararg{Symbol}},Expr,Any}}(),
-        (),
-        eval_module,
-    )
+    f_dict = build_node_functions(model_def, eval_env, _NodeFunctions(), ())
+    compile_nodes && _compile_node_functions!(f_dict, eval_module)
 
     return AddVertices(eval_env, g, NamedTuple(vertex_id_tracker), f_dict, eval_module)
 end
@@ -708,9 +737,8 @@ end
 function build_node_functions(
     expr::Expr,
     eval_env::NamedTuple,
-    f_dict::Dict{Expr,Tuple{Tuple{Vararg{Symbol}},Expr,Any}},
+    f_dict::_NodeFunctions,
     loop_vars::Tuple{Vararg{Symbol}},
-    eval_module::Module=Main,
 )
     for statement in expr.args
         if is_deterministic(statement) || is_stochastic(statement)
@@ -719,14 +747,13 @@ function build_node_functions(
             else
                 statement.args[2], statement.args[3]
             end
-            args, node_func_expr = make_function_expr(lhs, rhs, eval_env)
-            node_func = _make_opaque_closure(node_func_expr, eval_module)
-            f_dict[statement] = (args, node_func_expr, node_func)
+            args, node_func_expr = make_function_expr(lhs, rhs, eval_env; bound=loop_vars)
+            # Identical statements can occur inside and outside a loop.
+            f_dict[(_NodeExpr(statement), loop_vars)] = (args, node_func_expr, nothing)
         elseif Meta.isexpr(statement, :for)
             loop_var, _, _, body = decompose_for_expr(statement)
-            build_node_functions(
-                body, eval_env, f_dict, (loop_var, loop_vars...), eval_module
-            )
+            bound = loop_var in loop_vars ? loop_vars : (loop_vars..., loop_var)
+            build_node_functions(body, eval_env, f_dict, bound)
         else
             error("Unknown statement type: $statement")
         end
@@ -734,8 +761,68 @@ function build_node_functions(
     return f_dict
 end
 
+# Statement families such as x[1,t] ~ dnorm(x[2,t-1],1), x[2,t] ~
+# dnorm(x[3,t-1],1), ... can use one node function. Only literal Int
+# subscripts vary. Bounds, offsets, primitive arguments and the original
+# expression for dependency analysis remain untouched.
+struct _BoundIndices{F,I<:Tuple{Vararg{Int}}} <: Function
+    f::F
+    indices::I
+end
+
+@inline (node::_BoundIndices)(env, loops) = node.f(env, (loops, node.indices))
+_opaque_source(node::_BoundIndices) = _BoundIndices(_opaque_source(node.f), node.indices)
+
+function _index_template(expr, slots)
+    indices = Int[]
+    template = MacroTools.postwalk(expr) do ex
+        Meta.isexpr(ex, :ref) || return ex
+        args = Any[first(ex.args)]
+        for index in @view(ex.args[2:end])
+            if index isa Int
+                push!(indices, index)
+                push!(args, Expr(:ref, slots, length(indices)))
+            else
+                push!(args, index)
+            end
+        end
+        return Expr(:ref, args...)
+    end
+    return template, Tuple(indices)
+end
+
+function _compile_node_functions!(functions::Dict{K}, eval_module) where {K}
+    slots = gensym(:indices)
+    groups = Dict{_NodeExpr,Vector{Tuple{K,Tuple{Vararg{Int}}}}}()
+    for (key, (_, expr, _)) in functions
+        template, indices = _index_template(expr, slots)
+        group = get!(valtype(groups), groups, _NodeExpr(template))
+        push!(group, (key, indices))
+    end
+    for (shape, group) in groups
+        key, initial = first(group)
+        bind = any(e -> last(e) != initial, group)
+        f = if bind
+            # Only the new function accepts (loops, indices). The graph's
+            # stored expression and lexical loop bindings stay unmodified.
+            template = shape.expr
+            env, loops = template.args[1].args
+            signature = Expr(:tuple, env, Expr(:tuple, loops, slots))
+            _make_opaque_closure(Expr(:function, signature, template.args[2]), eval_module)
+        else
+            _make_opaque_closure(functions[key][2], eval_module)
+        end
+        for (key, indices) in group
+            args, expr, _ = functions[key]
+            node = bind ? _BoundIndices(f, indices) : f
+            functions[key] = (args, expr, node)
+        end
+    end
+    return functions
+end
+
 """
-    make_function_expr(lhs, rhs, env::NamedTuple{vars}; use_lhs_as_func_name=false)
+    make_function_expr(lhs, rhs, env::NamedTuple{vars}; bound=(), use_lhs_as_func_name=false)
 
 Generate a function expression for the given right-hand side expression `rhs`. The generated function will take
 a `NamedTuple` as its argument, which contains the values of the variables used in `rhs`.
@@ -758,10 +845,12 @@ julia> make_function_expr(:(x[a, b]), :(x[a, b] + 1), (;x = [1 2 3; 4 5 6]))
 ```
 """
 function make_function_expr(
-    lhs, rhs, env::NamedTuple{vars}; use_lhs_as_func_name=false
+    lhs, rhs, env::NamedTuple{vars}; bound=(), use_lhs_as_func_name=false
 ) where {vars}
     args = Tuple(keys(extract_variable_names_and_numdims(rhs, ())))
-    loop_vars = Tuple([v for v in args if v ∉ vars])
+    # Match merge(env, loop_vars) in the analysis passes. A loop counter
+    # shadows a data column with the same name only in the loop body.
+    loop_vars = Tuple([v for v in args if v in bound || v ∉ vars])
     variables = setdiff(args, loop_vars)
     # arg_exprs = Expr[]
     # for v in args
@@ -845,7 +934,9 @@ function analyze_statement(pass::AddVertices, expr::Expr, loop_vars::NamedTuple)
         end
     end
 
-    args, node_function_expr, node_function = pass.f_dict[expr]
+    args, node_function_expr, node_function = pass.f_dict[(
+        _NodeExpr(expr), keys(loop_vars)
+    )]
     is_censored =
         is_stochastic && _calls(expr.args[3], BUGSPrimitives.censored, pass.eval_module)
 
@@ -862,6 +953,8 @@ function analyze_statement(pass::AddVertices, expr::Expr, loop_vars::NamedTuple)
             is_stochastic,
             is_observed,
             is_censored,
+            false,
+            false,
             node_function_expr,
             node_function,
             args,
@@ -891,11 +984,150 @@ struct AddEdges <: CompilerPass
     env::NamedTuple
     g::MetaGraph
     vertex_id_tracker::NamedTuple
+    index_tables::Dict{Symbol,Union{Nothing,Vector{Int}}}
+end
+
+function AddEdges(env, g, tracker)
+    return AddEdges(env, g, tracker, Dict{Symbol,Union{Nothing,Vector{Int}}}())
+end
+
+# Record only observations read at compile time. Their values affect the
+# graph, a loop extent or a folded constant. Ordinary observations and
+# selectors resolved at runtime can still be updated without recompiling.
+function _mark_structural!(pass::AddEdges, codes)
+    for code in codes
+        iszero(code) && continue
+        vn = label_for(pass.g, code)
+        info = pass.g[vn]
+        if info.is_observed && !info.is_structural
+            pass.g[vn] = BangBang.setproperty!!(info, :is_structural, true)
+        end
+    end
+    return nothing
+end
+
+function _structural_inputs!(pass::AddEdges, expr, env, bound)
+    if expr isa Symbol
+        if !haskey(bound, expr) && haskey(pass.vertex_id_tracker, expr)
+            _mark_structural!(pass, pass.vertex_id_tracker[expr])
+        end
+    elseif expr isa Expr
+        args = @view(expr.args[2:end])
+        for arg in args
+            _structural_inputs!(pass, arg, env, bound)
+        end
+        if Meta.isexpr(expr, :ref)
+            tracker = pass.vertex_id_tracker[first(expr.args)]
+            ix = map(args) do arg
+                value = evaluate(arg, env)
+                return value isa Float64 ? Int(value) : value
+            end
+            if all(i -> i isa Union{Int,UnitRange{Int},Colon}, ix)
+                _mark_structural!(pass, tracker[ix...])
+            else
+                _mark_structural!(pass, tracker)
+            end
+        end
+    end
+    return nothing
+end
+
+# An index with a known set of possible values still has an unknown value.
+# In particular it cannot be used for constant folding.
+struct _IndexDomain
+    values::Vector{Int}
+end
+
+# The dependency tracker also exposes tuples to callers outside graph
+# construction. Tag just the accesses widened by the graph pass.
+struct _PossibleRead{A<:Tuple}
+    access::A
+end
+_access(r::_PossibleRead) = r.access
+_access(r) = r
+
+_possible_indices(index::_IndexDomain, axis) = index.values
+_possible_indices(index, axis) =
+    index isa UnitRange{Int} || is_resolved(index) ? index : axis
+
+# A direct index z has the identity map. For b[z], _table_domain has
+# already checked that b is immutable and that every target is in bounds.
+function _selector(pass, expr, index, axis)
+    if index isa _IndexDomain && Meta.isexpr(expr, :ref, 2)
+        table = pass.env[first(expr.args)]
+        table isa Vector{Int} && return expr.args[2], table
+    end
+    return expr, axis
+end
+
+# A common scalar subscript makes this a zip, not a Cartesian product.
+# Each successful read of x[b[z], c[z]] uses the SAME position in both
+# tables. Include all such positions regardless of the support of z.
+function _read_candidates(v, indices, expr, array, pass)
+    candidates = ntuple(
+        i -> _possible_indices(indices[i], 1:size(array, i)), length(indices)
+    )
+    if !isnothing(pass) &&
+        length(indices) == ndims(array) == 2 &&
+        all(x -> x isa Union{Symbol,Missing,_IndexDomain}, indices)
+        a, rows = _selector(pass, expr.args[2], indices[1], axes(array, 1))
+        b, cols = _selector(pass, expr.args[3], indices[2], axes(array, 2))
+        if (
+            a isa Symbol || (
+                Meta.isexpr(a, :ref) &&
+                all(x -> x isa Union{Symbol,Int}, @view(a.args[2:end]))
+            )
+        ) && _same_node_expr(a, b)
+            # An inner lookup may have narrowed the possible values again.
+            # Never add a dependency absent from the independent domains.
+            r, c = map(x -> x isa Vector ? Set(x) : x, candidates)
+            cells = [CartesianIndex(i, j) for (i, j) in zip(rows, cols) if i in r && j in c]
+            return (v, cells)
+        end
+    end
+    return (v, candidates...)
+end
+
+# In x[b[c[z]]], take the image of c, then the image of just those
+# positions in b. Retain the dependencies of the index itself. A mutable
+# observation in a table must inhibit this optimization.
+function _table_domain(pass::AddEdges, expr, deps, axis, env, bound)
+    name = first(expr.args)
+    name isa Symbol && haskey(pass.env, name) || return missing
+    table = pass.env[name]
+    table isa Array{Int} || return missing
+    isempty(deps) && return missing
+    access = _access(last(deps))
+    access isa Tuple && first(access) == name || return missing
+    indices = Base.tail(access)
+    (
+        length(indices) == ndims(table) ||
+        (ndims(table) == 2 && indices isa Tuple{Vector{CartesianIndex{2}}})
+    ) || return missing
+    candidates = get!(pass.index_tables, name) do
+        all(iszero, pass.vertex_id_tracker[name]) || return nothing
+        return unique(vec(table))
+    end
+    isnothing(candidates) && return missing
+    if indices != axes(table)
+        # A fixed column, for instance, can itself be an observation.
+        # Revalidate the selected edges if that input changes.
+        for arg in @view(expr.args[2:end])
+            _structural_inputs!(pass, arg, env, bound)
+        end
+        candidates = unique(vec(view(table, indices...)))
+    end
+    return all(in(axis), candidates) ? _IndexDomain(candidates) : missing
 end
 
 function analyze_statement(pass::AddEdges, expr::Expr, loop_vars::NamedTuple)
     lhs_expr, rhs_expr = is_deterministic(expr) ? expr.args[1:2] : expr.args[2:3]
     env = merge(pass.env, loop_vars)
+    if Meta.isexpr(lhs_expr, :ref)
+        for index in @view(lhs_expr.args[2:end])
+            _structural_inputs!(pass, index, env, loop_vars)
+        end
+    end
     lhs = simplify_lhs(env, lhs_expr)
     lhs_value = if lhs isa Symbol
         env[lhs]
@@ -904,10 +1136,11 @@ function analyze_statement(pass::AddEdges, expr::Expr, loop_vars::NamedTuple)
         env[var][indices...]
     end
     if Meta.isexpr(expr, :(=)) && is_resolved(lhs_value)
+        _structural_inputs!(pass, rhs_expr, env, loop_vars)
         return nothing
     end
 
-    _, dependencies = evaluate_and_track_dependencies(rhs_expr, env)
+    _, dependencies = evaluate_and_track_dependencies(rhs_expr, env, pass, loop_vars)
 
     lhs_vn = if lhs isa Symbol
         @varname($lhs)
@@ -916,7 +1149,8 @@ function analyze_statement(pass::AddEdges, expr::Expr, loop_vars::NamedTuple)
         AbstractPPL.VarName{v}(AbstractPPL.Index((indices...,), (;)))
     end
 
-    for var in dependencies
+    for read in dependencies
+        var = _access(read)
         vertex_code = if var isa Symbol
             _vertex_code = pass.vertex_id_tracker[var]
             if _vertex_code isa AbstractArray
@@ -943,6 +1177,13 @@ function analyze_statement(pass::AddEdges, expr::Expr, loop_vars::NamedTuple)
         for r in vertex_labels
             if r != lhs_vn
                 add_edge!(pass.g, r, lhs_vn)
+            elseif read isa _PossibleRead
+                # A conservative candidate set may include this element
+                # even when it is unreachable. Never reuse a stale buffer
+                # for a destination that could read its own initial value.
+                pass.g[r] = BangBang.setproperty!!(pass.g[r], :may_read_initial, true)
+            else
+                throw(ArgumentError("$lhs_vn depends on itself in $expr"))
             end
         end
     end

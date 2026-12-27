@@ -2,6 +2,8 @@ struct NodeInfo{F}
     is_stochastic::Bool
     is_observed::Bool
     is_censored::Bool
+    is_structural::Bool
+    may_read_initial::Bool
     node_function_expr::Expr
     node_function::F
     node_args::Tuple{Vararg{Symbol}}
@@ -21,59 +23,46 @@ is_censored(g::BUGSGraph, v::VarName) = g[v].is_censored
 carries_likelihood(g, v) = is_observation(g, v) || is_censored(g, v)
 
 """
-    find_generated_quantities_variables(g::BUGSGraph)
+    find_generated_quantities_variables(g::BUGSGraph; fixed_parameters, include_priors=false)
 
 Find all the generated quantities variables in the graph.
 
 Generated quantities variables are variables that do not affect the sampling process. 
 They are variables that do not have any descendant variables that carry likelihood: an
 observation, or a censored node, whose density is not normalized and so carries the
-censored likelihood even when its value is missing.
+censored likelihood even when its value is missing. Fixed parameters stop the
+search. Use `include_priors=true` for a prior target without observations, so every
+free stochastic node and its ancestors stay in the density.
 """
 function find_generated_quantities_variables(
     g::MetaGraph{Int,<:SimpleDiGraph,Label,VertexData};
     fixed_parameters::Set{<:Label}=Set{Label}(),
+    include_priors::Bool=false,
 ) where {Label,VertexData}
-    generated_quantities_variables = Set{Label}()
-    can_reach_observations = Dict{Label,Bool}()
-
-    for n in labels(g)
-        if !carries_likelihood(g, n) && n ∉ fixed_parameters
-            if !dfs_can_reach_observations(g, n, can_reach_observations, fixed_parameters)
-                push!(generated_quantities_variables, n)
+    # Mark vertices when enqueued. A fixed value is already available and
+    # needs no predecessor. Walk on integer codes so even a long chain uses
+    # bounded call stack and each vertex enters the worklist at most once.
+    seen = falses(nv(g))
+    pending = Int[]
+    for i in vertices(g)
+        v = label_for(g, i)
+        if v in fixed_parameters
+            seen[i] = true
+        elseif carries_likelihood(g, v) || (include_priors && is_model_parameter(g, v))
+            seen[i] = true
+            push!(pending, i)
+        end
+    end
+    while !isempty(pending)
+        i = pop!(pending)
+        for j in inneighbors(g, i)
+            if !seen[j]
+                seen[j] = true
+                push!(pending, j)
             end
         end
     end
-    return generated_quantities_variables
-end
-
-function dfs_can_reach_observations(
-    g, n, can_reach_observations, fixed_parameters=Set{typeof(n)}()
-)
-    if haskey(can_reach_observations, n)
-        return can_reach_observations[n]
-    end
-
-    if n in fixed_parameters
-        can_reach_observations[n] = false
-        return false
-    end
-
-    if carries_likelihood(g, n)
-        can_reach_observations[n] = true
-        return true
-    end
-
-    can_reach = false
-    for child in MetaGraphsNext.outneighbor_labels(g, n)
-        if dfs_can_reach_observations(g, child, can_reach_observations, fixed_parameters)
-            can_reach = true
-            break
-        end
-    end
-
-    can_reach_observations[n] = can_reach
-    return can_reach
+    return Set{Label}(label_for(g, i) for i in vertices(g) if !seen[i])
 end
 
 """

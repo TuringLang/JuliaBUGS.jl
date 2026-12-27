@@ -6,19 +6,22 @@ if length(ARGS) == 2 && ARGS[1] == "--opaque-lifecycle"
     using OpaqueNormalA, OpaqueNormalB
 
     const models = (OpaqueNormalA.model, OpaqueNormalB.model)
+    const planned = (OpaqueNormalA.planned, OpaqueNormalB.planned)
     const generated = (OpaqueNormalA.generated, OpaqueNormalB.generated)
     const x = [0.5]
     expected(mean) = -log(2pi) - ((x[1] - mean)^2 + (1 - x[1]^2)^2) / 2
     expected_gradient(mean) = [-(x[1] - mean) + 2x[1] * (1 - x[1]^2)]
 
     @testset "Restored package models" begin
-        for (model, gen, mean) in zip(models, generated, (0, 3))
+        for (model, plan, gen, mean) in zip(models, planned, generated, (0, 3))
+            @test isempty(plan.evaluation_mode.evaluate.specializations)
             @test isempty(gen.log_density_computation_function.specializations)
             @test all(
                 isempty(f.specializations) for
                 f in model.graph_evaluation_data.node_function_vals
             )
             @test LogDensityProblems.logdensity(model, x) ≈ expected(mean)
+            @test LogDensityProblems.logdensity(plan, x) ≈ expected(mean)
             @test LogDensityProblems.logdensity(gen, x) ≈ expected(mean)
             @test LogDensityProblems.logdensity(model, Float32.(x)) ≈ expected(mean)
             io = IOBuffer()
@@ -35,9 +38,10 @@ if length(ARGS) == 2 && ARGS[1] == "--opaque-lifecycle"
 
     using Mooncake, DifferentiationInterface, ForwardDiff, ReverseDiff
     @testset "Backends loaded after compilation and restoration" begin
-        for (model, gen, mean) in zip(models, generated, (0, 3))
+        for (model, plan, gen, mean) in zip(models, planned, generated, (0, 3))
             for (base, ad) in (
                 (model, AutoMooncake(; config=nothing)),
+                (plan, AutoMooncake(; config=nothing)),
                 (gen, AutoMooncake(; config=nothing)),
                 (gen, AutoMooncakeForward(; config=nothing)),
                 (model, AutoForwardDiff()),
@@ -148,6 +152,8 @@ const model = compile(@bugs(begin
     x ~ dnorm($mean, 1)
     y ~ dnorm(x * x, 1)
 end), (; y=1.0), (; x=0.5); eval_module=@__MODULE__)
+const planned = JuliaBUGS.set_evaluation_mode(model, JuliaBUGS.UseGraphPlan())
+const planned_density = LogDensityProblems.logdensity(planned, [0.5])
 const generated = JuliaBUGS.set_evaluation_mode(
     model, JuliaBUGS.UseGeneratedLogDensityFunction())
 const density = LogDensityProblems.logdensity(generated, [0.5])

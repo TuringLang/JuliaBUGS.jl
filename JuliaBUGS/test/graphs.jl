@@ -191,6 +191,28 @@ end
         @test find_generated_quantities_variables(g) ==
             find_generated_quantities_variables_with_transitive_closure(g)
     end
+
+    @testset "Long chains and fixed barriers" begin
+        # Use labels that differ from the vertex codes. The old recursive
+        # search exhausted the call stack on long time series.
+        n = 50_000
+        graph = path_digraph(n)
+        nodes = [-i => TestNode(i == n ? 2 : 1) for i in 1:n]
+        edges = [(-i, -(i + 1)) => nothing for i in 1:(n - 1)]
+        g = MetaGraph(graph, nodes, edges)
+        @test isempty(find_generated_quantities_variables(g))
+        fixed = Set([-4])
+        @test find_generated_quantities_variables(g; fixed_parameters=fixed) ==
+            Set([-1, -2, -3])
+        g[-n] = TestNode(1)
+        @test length(find_generated_quantities_variables(g)) == n
+        @test isempty(find_generated_quantities_variables(g; include_priors=true))
+        g[-2] = TestNode(3)
+        g[-3] = TestNode(3)
+        @test find_generated_quantities_variables(
+            g; fixed_parameters=fixed, include_priors=true
+        ) == Set([-2, -3])
+    end
 end
 
 @testset "Markov blanket helper functions" begin

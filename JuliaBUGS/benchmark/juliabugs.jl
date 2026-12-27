@@ -71,8 +71,11 @@ function _create_JuliaBUGS_model(model_name::Symbol)
     return compile(model_def, data, inits)
 end
 
-function benchmark_JuliaBUGS_model(model::JuliaBUGS.BUGSModel, adtype)
+function benchmark_JuliaBUGS_model(graph::JuliaBUGS.BUGSModel, mode, adtype)
+    model = JuliaBUGS.set_evaluation_mode(graph, mode())
     ad_model = JuliaBUGS.BUGSModelWithGradient(model, adtype)
+    active = ad_model.base_model.evaluation_mode
+    active isa mode || error("Requested $mode with $adtype, got $active")
     dim = LogDensityProblems.dimension(model)
     params_values = JuliaBUGS.getparams(model)
     density_time = Chairmarks.@be LogDensityProblems.logdensity($ad_model, $params_values)
@@ -92,12 +95,15 @@ function benchmark_generated_functions()
     end
     data = (N=10, y=collect(range(-1.0, 1.0; length=10)))
     graph = compile(model_def, data, (μ=0.0, τ=1.0))
+    planned = JuliaBUGS.set_evaluation_mode(graph, JuliaBUGS.UseGraphPlan())
     generated = JuliaBUGS.set_evaluation_mode(
         graph, JuliaBUGS.UseGeneratedLogDensityFunction()
     )
     for (adtype, model) in (
         (AutoForwardDiff(), graph),
         (AutoMooncake(; config=nothing), graph),
+        (AutoMooncake(; config=nothing), planned),
+        (AutoMooncakeForward(; config=nothing), planned),
         (AutoMooncake(; config=nothing), generated),
         (AutoMooncakeForward(; config=nothing), generated),
     )

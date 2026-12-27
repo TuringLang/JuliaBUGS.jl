@@ -91,11 +91,11 @@ function evaluate_with_rng!!(
             if should_score
                 logp = if transformed
                     value_transformed = Bijectors.transform(Bijectors.bijector(dist), value)
-                    Distributions.logpdf(dist, value) + Bijectors.logabsdetjac(
+                    _node_logpdf(dist, value) + Bijectors.logabsdetjac(
                         Bijectors.inverse(Bijectors.bijector(dist)), value_transformed
                     )
                 else
-                    Distributions.logpdf(dist, value)
+                    _node_logpdf(dist, value)
                 end
 
                 if is_observed
@@ -170,11 +170,11 @@ function evaluate_with_env!!(
                 # this is for consistency reasons
                 value_transformed = Bijectors.transform(Bijectors.bijector(dist), value)
                 logp =
-                    Distributions.logpdf(dist, value) + Bijectors.logabsdetjac(
+                    _node_logpdf(dist, value) + Bijectors.logabsdetjac(
                         Bijectors.inverse(Bijectors.bijector(dist)), value_transformed
                     )
             else
-                logp = Distributions.logpdf(dist, value)
+                logp = _node_logpdf(dist, value)
             end
 
             if is_observed
@@ -262,14 +262,14 @@ function evaluate_with_values!!(
                 logjac = 0.0
             end
             current_idx += l
-            logprior += logpdf(dist, value) + logjac
+            logprior += _node_logpdf(dist, value) + logjac
             evaluation_env = BangBang.setindex!!(evaluation_env, value, vn)
         elseif !is_observed
             # Generated quantity: not part of the MCMC parameter vector. Leave its
             # current env value untouched here; it is forward-sampled separately.
         else
             dist = node_function(evaluation_env, loop_vars)
-            loglikelihood += logpdf(dist, AbstractPPL.getvalue(evaluation_env, vn))
+            loglikelihood += _node_logpdf(dist, AbstractPPL.getvalue(evaluation_env, vn))
         end
     end
     return evaluation_env,
@@ -466,7 +466,7 @@ function _backward_sample_recursive!!(
                     memo,
                     minimal_keys,
                 )
-                log_weights[k] = logpdf(dist, val) + branch_prior + branch_lik
+                log_weights[k] = _node_logpdf(dist, val) + branch_prior + branch_lik
             end
             weights = exp.(log_weights .- LogExpFunctions.logsumexp(log_weights))
             sampled = possible_values[rand(rng, Distributions.Categorical(weights))]
@@ -831,7 +831,7 @@ function _marginalize_recursive(
             elseif gd.is_observed_vals[current_idx]
                 dist = node_function(env, loop_vars)
                 obs_value = AbstractPPL.getvalue(env, current_vn)
-                obs_logp = logpdf(dist, obs_value)
+                obs_logp = _node_logpdf(dist, obs_value)
                 obs_logp = isnan(obs_logp) ? -Inf : obs_logp
                 push!(keys, memo_key)
                 push!(kinds, 2)
@@ -874,7 +874,7 @@ function _marginalize_recursive(
 
                 env = BangBang.setindex!!(env, value, current_vn)
 
-                dist_logp = logpdf(dist, value)
+                dist_logp = _node_logpdf(dist, value)
                 dist_logp = isnan(dist_logp) ? -Inf : dist_logp + logjac
                 push!(keys, memo_key)
                 push!(kinds, 1)
@@ -899,7 +899,7 @@ function _marginalize_recursive(
             isempty(branches) && return rest
 
             branch = last(branches)
-            val_logp = logpdf(branch.dist, branch.values[branch.i])
+            val_logp = _node_logpdf(branch.dist, branch.values[branch.i])
             val_logp = isnan(val_logp) ? -Inf : val_logp
             total_prior = val_logp + rest[1]
             # Lazy allocation for type stability with AD

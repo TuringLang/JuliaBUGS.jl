@@ -116,10 +116,9 @@ node and threads through every part of the model:
 - **Generated quantities.** Ancestors that only reached observations *through* the fixed
   variable now have no observed descendant, so they are reclassified as generated quantities and
   recovered by forward sampling instead of being sampled.
-- **Evaluation modes.** Fixed values are honored in all three
-  [evaluation modes](evaluation_modes.md): `UseGraph`, `UseGeneratedLogDensityFunction` (the
-  generated function omits the fixed statements), and `UseAutoMarginalization` (a fixed discrete
-  variable becomes a constant and is not summed over).
+- **Evaluation modes.** All [evaluation modes](evaluation_modes.md) honor fixed values.
+  `UseGraph`, `UseGraphPlan` and `UseGeneratedLogDensityFunction` skip scoring fixed
+  statements. `UseAutoMarginalization` treats a fixed discrete variable as a constant.
 
 ## Specifying variables and values
 

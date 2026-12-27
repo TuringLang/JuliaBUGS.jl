@@ -95,6 +95,8 @@ Different AD backends have different compatibility with evaluation modes:
 - **`UseGraph`**: Compatible with `AutoMooncake`, `AutoReverseDiff`,
   `AutoForwardDiff`, and other backends that can handle the graph evaluator.
   `AutoMooncakeForward` is routed to `UseGeneratedLogDensityFunction`.
+- **`UseGraphPlan`**: Supports `AutoMooncake` and `AutoMooncakeForward`.
+  Other backends use the ordinary graph evaluator.
 - **`UseAutoMarginalization`**: Compatible with graph-capable AD backends like
   `AutoMooncake`, `AutoReverseDiff`, and `AutoForwardDiff`. `AutoMooncakeForward`
   is not supported for this graph-based mode.
@@ -159,7 +161,11 @@ function _supports_mutation(adtype::ADTypes.AbstractADType)
 end
 
 function _check_ad_compatibility(model::BUGSModel, adtype::ADTypes.AbstractADType)
-    if model.evaluation_mode isa UseGeneratedLogDensityFunction &&
+    if model.evaluation_mode isa UseGraphPlan && !_is_mooncake(adtype)
+        @warn "UseGraphPlan supports Mooncake for AD. Switching to UseGraph for $(typeof(adtype))." maxlog =
+            1
+        return set_evaluation_mode(model, UseGraph())
+    elseif model.evaluation_mode isa UseGeneratedLogDensityFunction &&
         !_supports_mutation(adtype)
         @warn "AD backend $(typeof(adtype)) does not support mutation required by " *
             "UseGeneratedLogDensityFunction mode. Switching to UseGraph mode." maxlog = 1
@@ -169,8 +175,8 @@ function _check_ad_compatibility(model::BUGSModel, adtype::ADTypes.AbstractADTyp
         if !(model.evaluation_mode isa UseGeneratedLogDensityFunction)
             throw(
                 ArgumentError(
-                    "AD backend $(typeof(adtype)) requires generated log-density mode, " *
-                    "but JuliaBUGS could not generate a log-density function for this model.",
+                    "JuliaBUGS could not generate a log-density function for $(typeof(adtype)) " *
+                    "on this model. Try selecting UseGraphPlan() before preparing the gradient.",
                 ),
             )
         end
@@ -236,7 +242,9 @@ end
 function _prepare_logdensity_gradient(
     adtype::ADTypes.AbstractADType, model::BUGSModel, x::AbstractVector
 )
-    if model.evaluation_mode isa UseGeneratedLogDensityFunction
+    if model.evaluation_mode isa UseGraphPlan
+        return _prepare_plan_gradient(adtype, model, model.evaluation_mode.plan, x)
+    elseif model.evaluation_mode isa UseGeneratedLogDensityFunction
         problem = _GeneratedLogDensity(model.log_density_computation_function)
         return AbstractPPL.prepare(adtype, problem, x; context=(model.evaluation_env,))
     elseif _prep_takes_evaluation_env(adtype, model)

@@ -23,8 +23,9 @@ import AbstractPPL: condition, decondition, evaluate!!, fix, unfix
     condition(model::BUGSModel, conditioning_spec)
 
 Create a new model by conditioning on specified variables with given values.
-The returned model uses `UseGraph` evaluation mode. To use optimized log density
-computation, call `set_evaluation_mode(model, UseGeneratedLogDensityFunction())`.
+The returned model uses `UseGraph` evaluation mode. For repeated log-density
+calls, select `UseGraphPlan()` or `UseGeneratedLogDensityFunction()` on the
+returned model with `set_evaluation_mode`.
 
 # Arguments
 - `model::BUGSModel`: The model to condition
@@ -141,6 +142,7 @@ function condition(model::BUGSModel, conditioning_spec)
     expanded_vars, expanded_var_values = _prepare_conditioning_vars(
         model, vars_to_condition, var_values
     )
+    model = _refresh_static_inputs(model, expanded_vars, expanded_var_values)
 
     # Update evaluation environment with new values
     new_evaluation_env = _update_evaluation_env(model.evaluation_env, expanded_var_values)
@@ -547,8 +549,8 @@ function decondition(model::BUGSModel)
         )
     end
 
-    restored_model = BangBang.setproperty!!(
-        model.base_model, :evaluation_env, model.evaluation_env
+    restored_model = BUGSModel(
+        model.base_model; evaluation_env=model.evaluation_env, data=model.data
     )
     isempty(fixed_parameters(model)) && return restored_model
     return _create_modified_model(
@@ -714,7 +716,7 @@ function _prepare_conditioning_vars(
     expanded_vars = _check_conditioning_validity(model, vars)
 
     # If vars were expanded due to subsumption, update var_values accordingly
-    if length(expanded_vars) > length(vars)
+    if !all(vn -> haskey(var_values, vn), expanded_vars)
         expanded_var_values = Dict{VarName,Any}()
         for vn in expanded_vars
             if haskey(var_values, vn)
@@ -835,9 +837,10 @@ function _regenerate_log_density_function(
             log_density_computation_expr, JuliaBUGS, owner_module
         )
 
-        sorted_nodes = filter(generated_sorted_nodes) do node
-            node in graph_evaluation_data.sorted_nodes
-        end
+        # Preserve generated order when switching evaluators. Scanning the
+        # graph vector for each emitted node makes this step quadratic.
+        active_nodes = Set(graph_evaluation_data.sorted_nodes)
+        sorted_nodes = filter(in(active_nodes), generated_sorted_nodes)
 
         # Update graph evaluation data with the correct sorted nodes. Preserve the same
         # generated-quantity classification that was used to generate the function above;
@@ -860,17 +863,95 @@ end
 # Observed Value Updates
 #######################
 
+# An observed value can be an input to transformed data or to a static
+# subscript. Check these uncommon updates against a new analysis, without
+# creating new Julia functions or touching any storage in the old model.
+function _refresh_static_inputs(model, vars, updates)
+    changed = false
+    for vn in vars
+        model.g[vn].is_structural || continue
+        haskey(updates, vn) || throw(
+            ArgumentError(
+                "Cannot replace $vn through a containing array. Recompile with the new data.",
+            ),
+        )
+        changed |= !isequal(AbstractPPL.getvalue(model.evaluation_env, vn), updates[vn])
+    end
+    changed || return model
+    data = deepcopy(model.data)
+    for vn in vars
+        model.g[vn].is_structural || continue
+        name = AbstractPPL.getsym(vn)
+        before = haskey(data, name) ? AbstractPPL.getvalue(data, vn) : missing
+        if ismissing(before) || (before isa AbstractArray && any(ismissing, before))
+            throw(ArgumentError("$vn is derived. Change its input data instead."))
+        end
+        data = BangBang.setindex!!(data, updates[vn], vn)
+    end
+    resolved = JuliaBUGS.semantic_analysis(model.model_def, data)
+    trial = JuliaBUGS.create_graph(
+        model.model_def, resolved, model.compile_options.eval_module; compile_nodes=false
+    )
+    old = model.g
+    # Match the actual topology as well as lexical bindings. The original
+    # graph can include observations introduced later by conditioning.
+    compatible =
+        length(resolved) == length(model.evaluation_env) && all(keys(resolved)) do name
+            haskey(model.evaluation_env, name) || return false
+            a, b = resolved[name], model.evaluation_env[name]
+            return if a isa AbstractArray
+                b isa AbstractArray && axes(a) == axes(b)
+            else
+                !(b isa AbstractArray)
+            end
+        end
+    same =
+        compatible &&
+        nv(old) == nv(trial) &&
+        all(vertices(old)) do i
+            vn = label_for(old, i)
+            label_for(trial, i) == vn &&
+                old[vn].loop_vars === trial[vn].loop_vars &&
+                old[vn].is_structural == trial[vn].is_structural &&
+                old[vn].may_read_initial == trial[vn].may_read_initial &&
+                JuliaBUGS._same_node_expr(
+                    old[vn].node_function_expr, trial[vn].node_function_expr
+                ) &&
+                inneighbors(old, i) == inneighbors(trial, i)
+        end
+    same || throw(
+        ArgumentError("The observation changes the graph. Recompile with the new data.")
+    )
+    # Retain current latents, any later conditioning and ordinary observation
+    # updates. Replace only cells that became known through constant folding.
+    env = deepcopy(model.evaluation_env)
+    for (name, value) in pairs(resolved)
+        provided = get(data, name, missing)
+        if value isa AbstractArray
+            for i in eachindex(value)
+                if !ismissing(value[i]) && (ismissing(provided) || ismissing(provided[i]))
+                    env[name][i] = value[i]
+                end
+            end
+        elseif !ismissing(value) && ismissing(provided)
+            env = BangBang.setproperty!!(env, name, value)
+        end
+    end
+    return BUGSModel(model; data, evaluation_env=env)
+end
+
 """
     set_observed_values!(model::BUGSModel, obs::Dict{<:VarName,<:Any})
 
 Update values of observed stochastic variables without reconditioning or regenerating code.
 
 Validates that each variable exists in the model, is stochastic, and is currently observed.
-Updates the evaluation environment in place and returns the updated model.
+Always use the returned model. Ordinary indexed updates can mutate the environment
+in place. Changes to inputs of transformed data refresh the derived values in a
+new environment. Changes to graph structure require recompilation.
 """
 function set_observed_values!(model::BUGSModel, obs::Dict{<:VarName,<:Any})
-    new_env = model.evaluation_env
-    for (vn, val) in obs
+    for vn in keys(obs)
         if vn ∉ labels(model.g)
             throw(ArgumentError("Variable $vn does not exist in the model"))
         end
@@ -881,8 +962,10 @@ function set_observed_values!(model::BUGSModel, obs::Dict{<:VarName,<:Any})
         if !node_info.is_observed
             throw(ArgumentError("Cannot update $vn: it is not observed"))
         end
-        new_env = BangBang.setindex!!(new_env, val, vn)
     end
+    # Validate every change before mutating any indexed observation.
+    model = _refresh_static_inputs(model, keys(obs), obs)
+    new_env = _update_evaluation_env(model.evaluation_env, obs)
     return BangBang.setproperty!!(model, :evaluation_env, new_env)
 end
 
@@ -904,6 +987,10 @@ function regenerate_log_density_function(model::BUGSModel; force::Bool=false)
     )
     # Always refresh graph_evaluation_data from regeneration helper (it may refine ordering)
     model = BangBang.setproperty!!(model, :graph_evaluation_data, updated_graph_eval_data)
+    if model.evaluation_mode isa UseGraphPlan
+        # A new graph order changes the flat parameter offsets in the plan.
+        model = set_evaluation_mode(model, UseGraphPlan())
+    end
 
     if isnothing(new_fn)
         # Cannot generate compiled function; leave as-is

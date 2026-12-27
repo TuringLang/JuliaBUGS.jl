@@ -68,34 +68,6 @@ Classification of each node in the model graph.
     end
 end
 
-function _can_reach_stochastic(
-    g::BUGSGraph,
-    vn::VarName,
-    can_reach_stochastic::Dict{VarName,Bool},
-    fixed_parameter_vars::Set{<:VarName}=Set{VarName}(),
-)
-    if haskey(can_reach_stochastic, vn)
-        return can_reach_stochastic[vn]
-    end
-
-    if vn in fixed_parameter_vars
-        can_reach_stochastic[vn] = false
-        return false
-    end
-
-    for child in MetaGraphsNext.outneighbor_labels(g, vn)
-        child_is_free_stochastic = g[child].is_stochastic && child ∉ fixed_parameter_vars
-        if child_is_free_stochastic ||
-            _can_reach_stochastic(g, child, can_reach_stochastic, fixed_parameter_vars)
-            can_reach_stochastic[vn] = true
-            return true
-        end
-    end
-
-    can_reach_stochastic[vn] = false
-    return false
-end
-
 """
     GraphEvaluationData{TNF,TV}
 
@@ -175,28 +147,10 @@ function GraphEvaluationData(
     if generated_quantities !== nothing
         generated_quantity_vars = generated_quantities
     else
+        has_observations = any(vn -> JuliaBUGS.is_observation(g, vn), labels(g))
         generated_quantity_vars = find_generated_quantities_variables(
-            g; fixed_parameters=fixed_parameter_vars
+            g; fixed_parameters=fixed_parameter_vars, include_priors=!has_observations
         )
-        has_observations = any(g[vn].is_observed for vn in labels(g) if g[vn].is_stochastic)
-        if !has_observations
-            # Without observations every stochastic node trivially lacks observed
-            # descendants, but those are priors to be sampled, not generated quantities.
-            # Deterministic ancestors of those stochastic parameters are needed by the
-            # target and must be recomputed during log-density evaluation; only purely
-            # terminal deterministic derived quantities remain generated quantities.
-            # `filter` preserves the `Set{VarName}` element type even when the result is
-            # empty, which a generator comprehension would not.
-            can_reach_stochastic = Dict{VarName,Bool}()
-            generated_quantity_vars = filter(
-                vn ->
-                    !g[vn].is_stochastic &&
-                        !_can_reach_stochastic(
-                            g, vn, can_reach_stochastic, fixed_parameter_vars
-                        ),
-                generated_quantity_vars,
-            )
-        end
     end
 
     for (i, vn) in enumerate(sorted_nodes)
@@ -251,6 +205,21 @@ struct UseGeneratedLogDensityFunction <: EvaluationMode end
 struct UseGraph <: EvaluationMode end
 struct UseAutoMarginalization <: EvaluationMode end
 
+"""
+    UseGraphPlan()
+
+Prepare a typed schedule from the compiled graph for repeated log-density calls.
+This preserves the current graph's parameter order and works in either parameter
+space. Use `set_evaluation_mode(model, UseGraphPlan())` to build the schedule.
+"""
+struct UseGraphPlan{P,F} <: EvaluationMode
+    plan::P
+    evaluate::F
+end
+
+UseGraphPlan() = UseGraphPlan(nothing, nothing)
+Base.show(io::IO, ::UseGraphPlan) = print(io, "UseGraphPlan()")
+
 struct ModelCompileOptions
     skip_validation::Bool
     eval_module::Module
@@ -274,7 +243,7 @@ The `BUGSModel` object is used for inference and represents the output of compil
 - `evaluation_env::T`: A `NamedTuple` containing values of variables in the model (constrained space).
 - `transformed::Bool`: Whether model parameters are in the transformed (unconstrained) space.
 - `evaluation_mode::EMT`: The mode for evaluating the log-density
-  (`UseGeneratedLogDensityFunction`, `UseGraph`, or `UseAutoMarginalization`).
+  (`UseGeneratedLogDensityFunction`, `UseGraph`, `UseGraphPlan`, or `UseAutoMarginalization`).
 - `untransformed_param_length::Int`: Length of parameters vector in constrained space.
 - `transformed_param_length::Int`: Length of parameters vector in unconstrained space.
 - `untransformed_var_lengths::Dict{<:VarName,Int}`: Variable lengths in constrained space.
@@ -754,7 +723,9 @@ function settrans(model::BUGSModel, bool::Bool=(!(model.transformed)))
             "Please use `set_evaluation_mode(model, UseGraph())` before switching to untransformed mode.",
         )
     end
-    return BangBang.setproperty!!(model, :transformed, bool)
+    rebuild = model.evaluation_mode isa UseGraphPlan && model.transformed != bool
+    model = BangBang.setproperty!!(model, :transformed, bool)
+    return rebuild ? set_evaluation_mode(model, UseGraphPlan()) : model
 end
 
 """
@@ -769,6 +740,8 @@ Possible modes are:
   switching to this mode. If generation fails, a warning is issued and the mode defaults to `UseGraph()`.
 - `UseGraph()`: Computes the log-density by traversing the model's graph structure. This is always
   available but might be slower.
+- `UseGraphPlan()`: Groups graph nodes into typed batches, keeping graph parameter order
+  and supporting transformed and untransformed parameters. Use with Mooncake for AD.
 
 # Arguments
 - `model::BUGSModel`: The BUGS model instance.
@@ -785,7 +758,9 @@ model_with_generated_eval = set_evaluation_mode(model, UseGeneratedLogDensityFun
 ```
 """
 function set_evaluation_mode(model::BUGSModel, mode::EvaluationMode)
-    if mode isa UseGeneratedLogDensityFunction
+    if mode isa UseGraphPlan
+        mode = _prepare_graph_plan(model)
+    elseif mode isa UseGeneratedLogDensityFunction
         if !model.transformed
             error(
                 "Cannot use `UseGeneratedLogDensityFunction` with untransformed model. " *
@@ -795,6 +770,11 @@ function set_evaluation_mode(model::BUGSModel, mode::EvaluationMode)
         end
         # Lazily generate log density function if not already present
         if isnothing(model.log_density_computation_function)
+            # Source generation can reorder the graph. Discard an outgoing
+            # plan now to avoid rebuilding it for a mode we are leaving.
+            if model.evaluation_mode isa UseGraphPlan
+                model = set_evaluation_mode(model, UseGraph())
+            end
             model = regenerate_log_density_function(model)
             if isnothing(model.log_density_computation_function)
                 @warn(
