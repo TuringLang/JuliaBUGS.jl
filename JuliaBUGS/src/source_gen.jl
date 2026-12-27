@@ -825,7 +825,7 @@ end
 
 function __gen_observe_exprs(stmt)
     MacroTools.@capture(stmt, lhs_ ≂ rhs_)
-    return MacroTools.@q __logp__ += logpdf($(rhs), $(lhs))
+    return MacroTools.@q __logp__ += $(GlobalRef(Model, :_node_logpdf))($(rhs), $(lhs))
 end
 
 function __gen_assignment(lhs, rhs, indexed_writes)
@@ -862,7 +862,7 @@ function __gen_model_parameter_exprs(stmt, indexed_writes)
         (__value__, __logjac__) = Bijectors.with_logabsdet_jacobian(
             __b_inv__, __reconstructed_value__
         )
-        __logprior__ = Distributions.logpdf(__dist__, __value__) + __logjac__
+        __logprior__ = $(GlobalRef(Model, :_node_logpdf))(__dist__, __value__) + __logjac__
         __logp__ = __logp__ + __logprior__
         $store
     end

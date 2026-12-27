@@ -21,6 +21,33 @@ function BangBang.setindex!!(nt::NamedTuple, val, vn::VarName{sym}) where {sym}
     return Accessors.set(nt, optic, val)
 end
 
+@inline _node_logpdf(dist, value) = logpdf(dist, value)
+
+# One column scores the same draw as a vector and lets Mooncake use its
+# full-normal matrix rule. Keep the original dispatch for tracked numbers.
+@inline function _node_logpdf(
+    dist::Distributions.FullNormal{T}, value::AbstractVector{S}
+) where {T<:Union{Float32,Float64},S<:Union{Integer,Float32,Float64}}
+    return _normal_loglikelihood(dist, reshape(value, :, 1))
+end
+
+@inline _normal_loglikelihood(dist, samples) = Distributions.loglikelihood(dist, samples)
+
+# Julia 1.11 and 1.12 use istriu inside two-argument ldiv! even for a LowerTriangular.
+# At a diagonal factor that branch drops the lower off-diagonal derivatives.
+# The three-argument form respects the declared triangle. This also works
+# for integer observations and Mooncake releases without a matrix rule.
+@static if v"1.11-" <= VERSION < v"1.13-"
+    @inline function _normal_loglikelihood(
+        dist::Distributions.FullNormal{T}, samples::Matrix{S}
+    ) where {T<:Union{Float32,Float64},S<:Union{Integer,Float32,Float64}}
+        size(samples, 1) == length(dist) || throw(DimensionMismatch("invalid draw length"))
+        z = samples .- mean(dist)
+        ldiv!(z, cholesky(dist.Σ).L, z)
+        return size(samples, 2) * Distributions.mvnormal_c0(dist) - sum(abs2, z) / 2
+    end
+end
+
 """
     reconstruct([f, ]dist, val)
 
