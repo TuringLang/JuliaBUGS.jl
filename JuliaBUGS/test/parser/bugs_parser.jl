@@ -211,6 +211,11 @@ end
             @test JuliaBUGS.Parser._bugs_string_input(input) == Expr(:block, expected)
             @test parse_bugs(input) == Expr(:block, expected)
         end
+
+        input = "model { x <- $(typemin(Int)); y ~ dnorm(x, 1) }"
+        model = compile(JuliaBUGS.Parser._bugs_string_input(input), (; y=0.0))
+        @test model.evaluation_env.x === typemin(Int)
+
         @test (@bugs "model { logit(p[i]) <--x^2 y ~ dnorm(p[i], 1) T(,2) }").model_def ==
             MacroTools.@q begin
             p[i] = logistic(-(x^2))

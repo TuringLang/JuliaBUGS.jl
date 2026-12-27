@@ -240,7 +240,12 @@ function process_operand!(ps::ProcessState)
         operand = process_expression!(ps, 3)
         wrap && emit!(ps, ")")
         if adjacent_number && operand isa Number
-            return k == K"-" ? -operand : operand
+            value = k == K"-" ? -operand : operand
+            # The magnitude of typemin(Int) needs a wider type until the sign is applied.
+            if value isa Integer && typemin(Int) <= value <= typemax(Int)
+                return Int(value)
+            end
+            return value
         end
         return Expr(:call, Symbol(string(k)), operand)
     elseif k ∈ KSet"Integer Float"
