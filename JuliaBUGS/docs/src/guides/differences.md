@@ -49,7 +49,7 @@ Everything works as it did before: `<-` for deterministic assignment, `~` for st
 
 The string form takes two optional arguments after the program text, `@bugs(program, replace_period, no_enclosure)`:
 
-  - **`replace_period`** (default `true`): BUGS allows periods inside names, like `alpha.c`, but Julia does not, so periods are replaced with underscores — `alpha.c` becomes `alpha_c`. Keep this in mind when you prepare data and initial values and when you read the results: use `alpha_c`, not `alpha.c`. Pass `false` to disable the replacement (only useful if your program has no dotted names).
+  - **`replace_period`** (default `true`): `alpha.c` becomes `alpha_c` in Julia. Use `alpha_c` in data and initial values. If the model also uses `alpha_c`, the parser rejects the ambiguous translation. Pass `false` to preserve periods throughout the model and use `var"alpha.c"` and `alpha_c` as distinct names in Julia.
   - **`no_enclosure`** (default `false`): pass `true` if your program text is just the body of the model, *without* the `model { ... }` wrapper — some people keep only the statements in their model file. If the wrapper is present, leave this at its default.
 
 So, for example, `@bugs(program_text, true, true)` parses a wrapper-less program with dotted names translated to underscores.

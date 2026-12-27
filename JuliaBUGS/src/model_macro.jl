@@ -110,7 +110,7 @@ function _generate_model_definition(model_function_expr, __source__, __module__)
 
     model_name, param_destructure, constant_variables, body_expr = parsed
 
-    model_def = _add_line_number_nodes(Expr(:block, body_expr...))
+    model_def = Expr(:block, body_expr...)
     Parser.warn_cumulative_density_deviance(model_def)
     bugs_ast = Parser.bugs_top(model_def, __source__)
 
@@ -207,32 +207,6 @@ function _generate_model_function(
         end
 
         return model
-    end
-end
-
-# Workaround for Julia parser discrepancy: ensures LineNumberNode precedes each statement
-# as expected by bugs_top (which assumes macro with "begin...end" block syntax)
-function _add_line_number_nodes(expr)
-    if !(expr isa Expr)
-        return expr
-    end
-
-    if Meta.isexpr(expr, :block)
-        new_args = []
-
-        for arg in expr.args
-            if !(arg isa LineNumberNode) &&
-                (isempty(new_args) || !(new_args[end] isa LineNumberNode))
-                push!(new_args, LineNumberNode(0, :none))
-            end
-
-            push!(new_args, arg isa Expr ? _add_line_number_nodes(arg) : arg)
-        end
-
-        return Expr(:block, new_args...)
-    else
-        new_args = map(arg -> _add_line_number_nodes(arg), expr.args)
-        return Expr(expr.head, new_args...)
     end
 end
 

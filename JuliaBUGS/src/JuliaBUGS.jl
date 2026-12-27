@@ -103,7 +103,8 @@ compiles it into a `BUGSModel` (equivalently, `compile(model_def, data)`).
 
 - When given an expression, syntactic checks ensure compatibility with BUGS syntax.
 - When given a string, it is parsed as a BUGS program. `replace_period` (default `true`)
-  replaces `.` in names; `no_enclosure` (default `false`), when `true`, drops the
+  replaces `.` with `_` and rejects names that would collide, such as `a.b` and `a_b`.
+  Pass `false` to keep periods. `no_enclosure` (default `false`), when `true`, drops the
   requirement that the program be wrapped in `model { ... }`.
 
 See also [`BUGSModelDef`](@ref), [`compile`](@ref), [`@model`](@ref).

@@ -21,114 +21,102 @@ end
             process_expression!,
             process_assignment!,
             process_for!,
-            process_range!,
             process_indexing!,
             process_tilde_rhs!
 
         @testset "process_toplevel!" begin
             # Test 1: Enclosure
             ps = ProcessState("model { }")
-            process_toplevel!(ps)
+            @test process_toplevel!(ps) == Expr(:block)
             @test peek(ps) == K"EndMarker"
-            @test isempty(ps.diagnostics)
         end
 
         @testset "process_indexing!" begin
             # Test 1
             ps = ProcessState("[1, 2, 3]")
-            process_indexing!(ps)
+            @test process_indexing!(ps, :x) == :(x[1, 2, 3])
             @test to_julia_program(ps) == "[1, 2, 3]"
             @test peek(ps) == K"EndMarker"
-            @test isempty(ps.diagnostics)
         end
 
         @testset "process_variable!" begin
             # Test 1: Trivial variable trailing with whitespace
             ps = ProcessState("a ")
-            process_variable!(ps)
+            @test process_variable!(ps) == :a
             @test to_julia_program(ps) == "a"
             @test peek(ps) == K"Whitespace"
-            @test isempty(ps.diagnostics)
 
             # Test 2: R-style variable
             ps = ProcessState("a.b.c")
-            process_variable!(ps)
+            @test process_variable!(ps) == :a_b_c
             @test to_julia_program(ps) == "a_b_c"
             @test peek(ps) == K"EndMarker"
-            @test isempty(ps.diagnostics)
 
             # Test 3: Variable with indexing
-            ps = ProcessState("a.b.c[1, 2, 3]", false, true)
-            process_variable!(ps)
+            ps = ProcessState("a.b.c[1, 2, 3]", false)
+            @test process_variable!(ps) == :(var"a.b.c"[1, 2, 3])
             @test to_julia_program(ps) == "var\"a.b.c\"[1, 2, 3]"
             @test peek(ps) == K"EndMarker"
-            @test isempty(ps.diagnostics)
         end
 
         @testset "process_expression!" begin
             # Test 1
             ps = ProcessState("a + b")
-            process_expression!(ps)
+            @test process_expression!(ps) == :(a + b)
             @test to_julia_program(ps) == "a + b"
             @test peek(ps) == K"EndMarker"
-            @test isempty(ps.diagnostics)
         end
 
         @testset "process_indexing!" begin
             # Test 1: implicit indexing
             ps = ProcessState("[, 3]")
-            process_indexing!(ps)
+            @test process_indexing!(ps, :x) == :(x[:, 3])
             @test to_julia_program(ps) == "[:, 3]"
             @test peek(ps) == K"EndMarker"
-            @test isempty(ps.diagnostics)
         end
 
         @testset "process_tilde_rhs!(ps)" begin
             # Test 1: Truncated and Censoring expression
             ps = ProcessState("dflat()T(-1000, a[2])")
-            process_tilde_rhs!(ps)
+            @test process_tilde_rhs!(ps) == :(truncated(dflat(), -1000, a[2]))
             @test to_julia_program(ps) == " truncated(dflat(), -1000, a[2])"
             @test peek(ps) == K"EndMarker"
-            @test isempty(ps.diagnostics)
         end
 
         @testset "process_assignment!" begin
             # Test 1: Trivial assignment
             ps = ProcessState("a <- 1")
-            process_assignment!(ps)
+            @test process_assignment!(ps) == :(a = 1)
             @test to_julia_program(ps) == "a = 1"
             @test peek(ps) == K"EndMarker"
-            @test isempty(ps.diagnostics)
 
             # Test 2: Assignment with indexing
             ps = ProcessState("a.b.c[1, 2, 3] <- 1")
-            process_assignment!(ps)
+            @test process_assignment!(ps) == :(a_b_c[1, 2, 3] = 1)
             @test to_julia_program(ps) == "a_b_c[1, 2, 3] = 1"
             @test peek(ps) == K"EndMarker"
-            @test isempty(ps.diagnostics)
 
             # Test 3
             ps = ProcessState("x = 1+12")
-            process_assignment!(ps)
+            @test process_assignment!(ps) == :(x = 1 + 12)
             @test to_julia_program(ps) == "x = 1+12"
             @test peek(ps) == K"EndMarker"
-            @test isempty(ps.diagnostics)
 
             # Test 4: Tilde assignment
             ps = ProcessState("alpha[i] ~ dnorm(alpha.c, alpha.tau)")
-            process_assignment!(ps)
+            @test process_assignment!(ps) == :(alpha[i] ~ dnorm(alpha_c, alpha_tau))
             @test to_julia_program(ps) == "alpha[i] ~ dnorm(alpha_c, alpha_tau)"
             @test peek(ps) == K"EndMarker"
-            @test isempty(ps.diagnostics)
         end
 
         @testset "process_for!" begin
             # Test 1
             ps = ProcessState("for (i in 1:10) { a[i] <- 1 }")
-            process_for!(ps)
+            @test process_for!(ps) == MacroTools.@q for i in 1:10
+                a[i] = 1
+            end
             @test to_julia_program(ps) == "for   i in 1:10    a[i] = 1  end" # extra whitespace is inserted
             @test peek(ps) == K"EndMarker"
-            @test isempty(ps.diagnostics)
         end
 
         @testset "test_process_trivia!" begin
@@ -165,6 +153,7 @@ end
 
         # BUGS doesn't have a `<--` operator, but this is left as a reminder
         @test_throws ParseError JuliaBUGS.Parser.ProcessState("<---2")
+        @test_throws ParseError to_julia_program("model { x <- a +₁ b }")
     end
 
     @testset "Basic statements" begin
@@ -186,14 +175,83 @@ end
         )
     end
 
-    @testset "Corner case: `<-1` tokenized as `<` and `-1`" begin
-        @test parse_bugs("model{a <- 1}") == MacroTools.@q begin
-            a = 1
+    @testset "Dotted names stay distinct" begin
+        @test_throws "`a.b` and `a_b` both translate to `a_b`" to_julia_program(
+            "model { a.b ~ dflat(); y <- 1; z <- a_b }"
+        )
+        @test_throws ParseError to_julia_program("x <- a_b.c + a.b_c", true, true)
+        @test_throws ParseError to_julia_program("model { x <- f_g(y) + f.g(y) }")
+        @test_throws ParseError to_julia_program(
+            "model { for(i in 1:N) { logit(p.i[i]) <- z[p_i] } }"
+        )
+        @test_throws ParseError to_julia_program("model { x <- μ.x + µ_x }")
+        @test_throws ParseError to_julia_program("model { x <- a.b.[i] }")
+        @test parse_bugs("model { x <- end.μ + end.μ }") ==
+            Expr(:block, :(x = end_μ + end_μ))
+
+        definition = @bugs("model { a.b ~ dnorm(0, 1); a_b ~ dnorm(a.b, 1) }", false)
+        model = definition((;), (; var"a.b"=2.0, a_b=3.0))
+        @test model.evaluation_env.var"a.b" == 2.0
+        @test model.evaluation_env.a_b == 3.0
+    end
+
+    @testset "Arithmetic and assignment boundaries" begin
+        for (source, expected) in [
+            ("x<-1e-3", :(x = 0.001)),
+            ("x<--1", :(x = -1)),
+            ("x <--2^3^4", :(x = -(2^(3^4)))),
+            ("x <- -a * b + c / d / e", :(x = (-a) * b + (c / d) / e)),
+            ("x<--(a+b)^-c", :(x = -((a + b)^(-c)))),
+            ("x <- a + b + (c + d)", :(x = a + b + (c + d))),
+            ("x <- a # comment\n + b\n-2", :(x = a + b - 2)),
+            ("x <- - # comment\n a^2", :(x = -(a^2))),
+            ("x <- f(a[i -1,:],)", :(x = f(a[i - 1, :]))),
+        ]
+            input = "model { $source }"
+            @test JuliaBUGS.Parser._bugs_string_input(input) == Expr(:block, expected)
+            @test parse_bugs(input) == Expr(:block, expected)
+        end
+        @test (@bugs "model { logit(p[i]) <--x^2 y ~ dnorm(p[i], 1) T(,2) }").model_def ==
+            MacroTools.@q begin
+            p[i] = logistic(-(x^2))
+            y ~ truncated(dnorm(p[i], 1), nothing, 2)
         end
     end
 
-    @testset "RHS lead by a minus sign" begin
-        to_julia_program("y <- -x + 1+ f(x)", true, true)
+    @testset "A required operand cannot be empty" begin
+        for rhs in (
+            "",
+            "-",
+            "*b",
+            "a +",
+            "a / * b",
+            "()",
+            "a ^ ()",
+            "f(,x)",
+            "f(x,,y)",
+            "a[i:]",
+            "a[1 + ]",
+        )
+            @test_throws ParseError to_julia_program("model { x <- $rhs }")
+        end
+        @test_throws ParseError to_julia_program("model { x ~ dnorm(0, *) }")
+        @test_throws ParseError to_julia_program("model { x <- 1e-490 }")
+        @test_throws ParseError to_julia_program("model { for(i in :N) {} }")
+        @test_throws ParseError to_julia_program("model { for(i in 1:) {} }")
+    end
+
+    @testset "The whole model must be consumed" begin
+        @test_throws ParseError to_julia_program("model { x <- 1 } y ~ dnorm(0, 1)")
+        @test_throws ParseError to_julia_program("x <- 1 } y <- 2", true, true)
+        @test_throws ParseError to_julia_program("model { for (i in 1:N) { x[i] <- i }")
+        @test_throws ParseError to_julia_program("model { logit(")
+        @test_throws ParseError to_julia_program("x ~", true, true)
+        @test_throws ParseError to_julia_program("")
+        @test_throws "Expecting ')'" to_julia_program("model { x ~ dnorm(μ")
+
+        expected = Expr(:block, :(x = 1))
+        @test parse_bugs("model { x <- 1 } # comment") == expected
+        @test parse_bugs("x <- 1 # comment", true, true) == expected
     end
 
     @testset "Corner cases with brackets" begin

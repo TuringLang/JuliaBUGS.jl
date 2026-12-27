@@ -77,6 +77,22 @@ using JuliaBUGS.BUGSPrimitives: dgamma
         end
     end
 
+    @testset "Line markers are optional in generated blocks" begin
+        block = MacroTools.@q begin
+            a = 1
+            for i in 1:N
+                b[i] = a + i
+                y[i] ~ dnorm(b[i], 1)
+            end
+        end
+        @test JuliaBUGS.Parser.bugs_top(deepcopy(block)) == block
+        @test JuliaBUGS.Parser.bugs_top(Expr(:block)) == Expr(:block)
+        invalid = Expr(:block, LineNumberNode(1), LineNumberNode(2), :(x = 1), :(x + 2))
+        @test_throws "Invalid statement at $(LineNumberNode(2))" JuliaBUGS.Parser.bugs_top(
+            invalid
+        )
+    end
+
     @testset "Disallowed syntax" begin
         # link function
         @test_throws ErrorException JuliaBUGS.Parser.bugs_top(
