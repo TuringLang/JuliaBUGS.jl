@@ -301,8 +301,8 @@ function finish_checking_repeated_assignments(
     end
 end
 
-function create_graph(model_def, eval_env, eval_module=Main)
-    pass = AddVertices(model_def, eval_env, eval_module)
+function create_graph(model_def, eval_env, eval_module=Main; compile_nodes=true)
+    pass = AddVertices(model_def, eval_env, eval_module; compile_nodes)
     analyze_block(pass, model_def)
     pass = AddEdges(pass.env, pass.g, pass.vertex_id_tracker)
     analyze_block(pass, model_def)
@@ -434,7 +434,10 @@ function compile(
         validate_bugs_expression(model_def, LineNumberNode(0))
     end
 
-    data = check_input(data)
+    # The graph may depend on fixed table contents and loop bounds. Keep
+    # one snapshot per field so mutating caller data or an aliased
+    # observation cannot change a selector behind the planner's back.
+    data = map(deepcopy, check_input(data))
     eval_env = semantic_analysis(model_def, data)
     model_def = concretize_colon_indexing(model_def, eval_env)
     g = create_graph(model_def, eval_env, eval_module)

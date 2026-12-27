@@ -68,34 +68,6 @@ Classification of each node in the model graph.
     end
 end
 
-function _can_reach_stochastic(
-    g::BUGSGraph,
-    vn::VarName,
-    can_reach_stochastic::Dict{VarName,Bool},
-    fixed_parameter_vars::Set{<:VarName}=Set{VarName}(),
-)
-    if haskey(can_reach_stochastic, vn)
-        return can_reach_stochastic[vn]
-    end
-
-    if vn in fixed_parameter_vars
-        can_reach_stochastic[vn] = false
-        return false
-    end
-
-    for child in MetaGraphsNext.outneighbor_labels(g, vn)
-        child_is_free_stochastic = g[child].is_stochastic && child ∉ fixed_parameter_vars
-        if child_is_free_stochastic ||
-            _can_reach_stochastic(g, child, can_reach_stochastic, fixed_parameter_vars)
-            can_reach_stochastic[vn] = true
-            return true
-        end
-    end
-
-    can_reach_stochastic[vn] = false
-    return false
-end
-
 """
     GraphEvaluationData{TNF,TV}
 
@@ -175,28 +147,10 @@ function GraphEvaluationData(
     if generated_quantities !== nothing
         generated_quantity_vars = generated_quantities
     else
+        has_observations = any(vn -> JuliaBUGS.is_observation(g, vn), labels(g))
         generated_quantity_vars = find_generated_quantities_variables(
-            g; fixed_parameters=fixed_parameter_vars
+            g; fixed_parameters=fixed_parameter_vars, include_priors=!has_observations
         )
-        has_observations = any(g[vn].is_observed for vn in labels(g) if g[vn].is_stochastic)
-        if !has_observations
-            # Without observations every stochastic node trivially lacks observed
-            # descendants, but those are priors to be sampled, not generated quantities.
-            # Deterministic ancestors of those stochastic parameters are needed by the
-            # target and must be recomputed during log-density evaluation; only purely
-            # terminal deterministic derived quantities remain generated quantities.
-            # `filter` preserves the `Set{VarName}` element type even when the result is
-            # empty, which a generator comprehension would not.
-            can_reach_stochastic = Dict{VarName,Bool}()
-            generated_quantity_vars = filter(
-                vn ->
-                    !g[vn].is_stochastic &&
-                        !_can_reach_stochastic(
-                            g, vn, can_reach_stochastic, fixed_parameter_vars
-                        ),
-                generated_quantity_vars,
-            )
-        end
     end
 
     for (i, vn) in enumerate(sorted_nodes)

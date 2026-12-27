@@ -99,6 +99,31 @@ end
 end
 
 @testset "CheckRepeatedAssignments" begin
+    @testset "Logical definitions in a partially supplied array" begin
+        data = (; x=Union{Missing,Float64}[missing, 2.0])
+        logical = @bugs begin
+            a ~ dnorm(0, 1)
+            x[1] = a
+            x[2] ~ dnorm(x[1], 1)
+        end
+        g = compile(logical, data, (; a=1.0))
+        @test length(JuliaBUGS.model_parameters(g)) == 1
+        @test ismissing(data.x[1])
+        folded = @bugs begin
+            x[1] = x[2] + 1
+            x[1] ~ dnorm(0, 1)
+        end
+        t = compile(folded, data)
+        @test t.evaluation_env.x == [3.0, 2.0]
+        @test isempty(JuliaBUGS.model_parameters(t))
+        @test ismissing(data.x[1])
+        for stmt in (:(x[1] = 2a), :(x[1] ~ dnorm(0, 1)), :(x[2] = a))
+            conflict = deepcopy(logical.model_def)
+            push!(conflict.args, stmt)
+            @test_throws ErrorException compile(conflict, data, (; a=1.0))
+        end
+    end
+
     @testset "with Leuk" begin
         model_def = JuliaBUGS.BUGSExamples.leuk.model_def
         data = JuliaBUGS.BUGSExamples.leuk.data
