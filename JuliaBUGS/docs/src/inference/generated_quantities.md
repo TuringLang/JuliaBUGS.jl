@@ -60,7 +60,7 @@ LogDensityProblems.dimension(model)                  # 1 (mu only; y_pred/excess
 LogDensityProblems.logdensity(model, getparams(model))  # depends only on mu
 ```
 
-This holds for `UseGraph`, `UseGeneratedLogDensityFunction` (the generated function drops the
+This holds for `UseGraph`, `UseGraphPlan`, `UseGeneratedLogDensityFunction` (the generated function drops the
 generated-quantity statements), and `UseAutoMarginalization` (the marginalization skips
 them). The log density is therefore identical across modes for the same parameter values.
 

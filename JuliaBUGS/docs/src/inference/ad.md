@@ -43,7 +43,7 @@ nothing # hide
 | Backend | When to use |
 |---------|-------------|
 | `AutoMooncake()` | Recommended native reverse-mode backend |
-| `AutoMooncakeForward()` | Forward-mode Mooncake with `UseGeneratedLogDensityFunction()` mode |
+| `AutoMooncakeForward()` | Forward-mode Mooncake with `UseGraphPlan()` or `UseGeneratedLogDensityFunction()` |
 | `AutoReverseDiff(compile=true)` | DI-backed reverse mode with compiled tapes |
 | `AutoReverseDiff(compile=false)` | DI-backed reverse mode for custom primitives with control flow |
 | `AutoForwardDiff()` | DI-backed forward mode for small models (< 20 parameters) |
@@ -74,6 +74,21 @@ nothing # hide
 
 !!! note "Control flow and compiled tapes"
     BUGS syntax is declarative and doesn't include control flow (`if`, `while`), so most models work fine with compiled tapes. However, if you register custom functions via `@bugs_primitive` that internally use control flow, the compiled tape will only capture one execution path. In such cases, use `AutoReverseDiff(compile=false)` or `AutoForwardDiff()` instead.
+
+## Mooncake with `UseGraphPlan()`
+
+Select the graph plan before preparing the gradient. Both Mooncake modes
+differentiate the scheduled node functions. Other backends fall back to
+`UseGraph()` with a warning.
+
+```@example ad
+base_model = JuliaBUGS.set_evaluation_mode(normal_model(data), JuliaBUGS.UseGraphPlan())
+model = JuliaBUGS.BUGSModelWithGradient(base_model, AutoMooncake(; config=nothing))
+forward_model = JuliaBUGS.BUGSModelWithGradient(
+    base_model, AutoMooncakeForward(; config=nothing)
+)
+nothing # hide
+```
 
 ## AD Backends with `UseGeneratedLogDensityFunction()` Mode
 

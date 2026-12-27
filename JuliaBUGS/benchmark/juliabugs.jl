@@ -92,12 +92,15 @@ function benchmark_generated_functions()
     end
     data = (N=10, y=collect(range(-1.0, 1.0; length=10)))
     graph = compile(model_def, data, (μ=0.0, τ=1.0))
+    planned = JuliaBUGS.set_evaluation_mode(graph, JuliaBUGS.UseGraphPlan())
     generated = JuliaBUGS.set_evaluation_mode(
         graph, JuliaBUGS.UseGeneratedLogDensityFunction()
     )
     for (adtype, model) in (
         (AutoForwardDiff(), graph),
         (AutoMooncake(; config=nothing), graph),
+        (AutoMooncake(; config=nothing), planned),
+        (AutoMooncakeForward(; config=nothing), planned),
         (AutoMooncake(; config=nothing), generated),
         (AutoMooncakeForward(; config=nothing), generated),
     )
