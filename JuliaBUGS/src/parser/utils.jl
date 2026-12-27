@@ -1,7 +1,6 @@
 module CompilerUtils
 
-using BangBang
-using MacroTools
+using OrderedCollections: OrderedDict, OrderedSet
 
 export create_eval_env,
     concretize_eval_env,
@@ -16,28 +15,27 @@ export create_eval_env,
 """
     create_eval_env(non_data_scalars, non_data_array_sizes, data)
 
-Constructs an `NamedTuple` containing all the variables defined or used in the program. 
+Construct the compiler's mutable environment. Keep it as a dictionary while
+variables change type, then build the model's `NamedTuple` in `concretize_eval_env`.
 
 Arrays given by data will only be copied if they contain `missing` values. This copy behavior ensures 
 that the evaluation environment is a self-contained snapshot, avoiding unintended side effects on the input data.
 
 Variables not given by data will be assigned `missing` values.
 """
-function create_eval_env(
-    non_data_scalars::Tuple{Vararg{Symbol}},
-    non_data_array_sizes::NamedTuple{non_data_array_vars},
-    data::NamedTuple{data_vars},
-) where {data_vars,non_data_array_vars}
+Base.@nospecializeinfer function create_eval_env(
+    non_data_scalars, non_data_array_sizes, @nospecialize(data::NamedTuple)
+)
     eval_env = Dict{Symbol,Any}()
-    for k in data_vars
-        v = data[k]
+    for k in keys(data)
+        v = getfield(data, k)
         if v isa AbstractArray
             if Base.nonmissingtype(eltype(v)) === eltype(v)
                 eval_env[k] = v
             elseif eltype(v) === Missing
                 eval_env[k] = fill(missing, size(v)...)
             else
-                eval_env[k] = copy(data[k])
+                eval_env[k] = copy(v)
             end
         else
             eval_env[k] = v
@@ -48,19 +46,18 @@ function create_eval_env(
         eval_env[s] = missing
     end
 
-    for a in non_data_array_vars
-        eval_env[a] = fill(missing, non_data_array_sizes[a]...)
+    for (a, dims) in non_data_array_sizes
+        eval_env[a] = fill(missing, dims...)
     end
 
-    return NamedTuple(eval_env)
+    return eval_env
 end
 
 """
-    concretize_eval_env(eval_env::NamedTuple)
+    concretize_eval_env(eval_env)
 
-For arrays in `eval_env`, if its `eltype` is `Union{Missing, T}` where `T` is a concrete type, then 
-it tries to convert the array to `AbstractArray{T}`. If the conversion is not possible, it leaves 
-the array unchanged.
+Return the model environment as a `NamedTuple`, narrowing the element type of
+arrays that no longer contain missing values.
 
 # Examples
 ```jldoctest; setup = :(using JuliaBUGS.Parser.CompilerUtils: concretize_eval_env)
@@ -69,20 +66,16 @@ julia> concretize_eval_env((a = Union{Missing,Int}[1, 2, 3],))
 
 ```
 """
-function concretize_eval_env(eval_env::NamedTuple)
-    for k in keys(eval_env)
-        v = eval_env[k]
-        if v isa AbstractArray
-            try
-                disallowmissing_v = convert(
-                    AbstractArray{Base.nonmissingtype(eltype(v))}, v
-                )
-                eval_env = BangBang.setproperty!!(eval_env, k, disallowmissing_v)
-            catch _
-            end
-        end
+function concretize_eval_env(eval_env)
+    return NamedTuple(k => _concretize_value(v) for (k, v) in pairs(eval_env))
+end
+
+_concretize_value(v) = v
+function _concretize_value(v::AbstractArray{T}) where {T}
+    if Missing <: T && T !== Missing && !any(ismissing, v)
+        return convert(AbstractArray{Base.nonmissingtype(T)}, v)
     end
-    return eval_env
+    return v
 end
 
 """
@@ -157,39 +150,41 @@ julia> extract_variable_names_and_numdims(:(x[1, :]), ())
 (x = 2,)
 ```
 """
-function extract_variable_names_and_numdims(::Union{Int,Float64}, ::Tuple{Vararg{Symbol}})
-    return (;)
+function extract_variable_names_and_numdims(expr, excluded::Tuple{Vararg{Symbol}})
+    return NamedTuple(_variable_dimensions(expr, excluded))
 end
-function extract_variable_names_and_numdims(expr::Symbol, excluded::Tuple{Vararg{Symbol}})
-    return if expr in excluded || expr in (:missing, :nothing)
-        (;)
-    else
-        NamedTuple{(expr,)}((0,))
-    end
-end
-function extract_variable_names_and_numdims(expr::Expr, excluded::Tuple{Vararg{Symbol}})
+
+function _variable_dimensions(expr, excluded)
     variables = Dict{Symbol,Int}()
-    MacroTools.prewalk(expr) do sub_expr
-        if !(sub_expr isa Expr)
-            return sub_expr
-        end
-        if @capture(sub_expr, f_(args__))
-            for arg in args
-                if arg isa Symbol && arg ∉ (:nothing, :missing, :Inf) && !(arg in excluded)
-                    variables[arg] = 0
-                end
-            end
-        elseif @capture(sub_expr, v_[idxs__])
-            variables[v] = length(idxs)
-            for idx in idxs
-                if idx isa Symbol && idx !== :(:) && !(idx in excluded)
-                    variables[idx] = 0
-                end
-            end
-        end
-        return sub_expr
+    if expr isa Expr
+        _collect_dimensions!(variables, expr, excluded)
+    elseif expr isa Symbol && expr ∉ excluded && expr ∉ (:missing, :nothing)
+        variables[expr] = 0
     end
-    return NamedTuple(variables)
+    return variables
+end
+
+# Inspect the normalized AST without rebuilding it. A call's first argument is
+# a function name, whereas a reference's first argument names an array.
+function _collect_dimensions!(variables, expr::Expr, excluded)
+    ref = Meta.isexpr(expr, :ref)
+    if ref
+        variables[expr.args[1]] = length(expr.args) - 1
+    end
+    if ref || Meta.isexpr(expr, :call)
+        for i in 2:length(expr.args)
+            arg = expr.args[i]
+            if arg isa Symbol &&
+                arg ∉ excluded &&
+                (ref ? arg !== :(:) : arg ∉ (:nothing, :missing, :Inf))
+                variables[arg] = 0
+            end
+        end
+    end
+    for arg in expr.args
+        arg isa Expr && _collect_dimensions!(variables, arg, excluded)
+    end
+    return nothing
 end
 
 """
@@ -233,54 +228,40 @@ extract_variable_names_and_numdims(
 ```
 """
 function extract_variable_names_and_numdims(expr::Expr)
-    return extract_array_ndims_block(expr, (), NamedTuple())
+    return NamedTuple(_model_dimensions(expr))
 end
 
-function extract_array_ndims_block(
-    expr::Expr, loop_vars::Tuple{Vararg{Symbol}}, array_ndims::NamedTuple{Ns,Ts}
-) where {Ns,Ts}
+function _model_dimensions(expr::Expr)
+    # Growing a NamedTuple here compiles a new merge for every prefix of the model.
+    dimensions = OrderedDict{Symbol,Int}()
+    extract_array_ndims_block!(dimensions, expr, Symbol[])
+    return dimensions
+end
+
+function extract_array_ndims_block!(dimensions, expr::Expr, loop_vars)
     for stmt in expr.args
-        if @capture(stmt, (lhs_ = rhs_) | (lhs_ ~ rhs_))
-            array_ndims = extract_array_ndims_expr(
-                rhs, loop_vars, extract_array_ndims_expr(lhs, loop_vars, array_ndims)
-            )
-        elseif @capture(
-            stmt,
-            for loop_var_ in lower_:upper_
-                body_
-            end
-        )
-            array_ndims = extract_array_ndims_block(
-                body,
-                (loop_vars..., loop_var),
-                extract_array_ndims_expr(
-                    upper,
-                    loop_vars,
-                    extract_array_ndims_expr(lower, loop_vars, array_ndims),
-                ),
-            )
+        if Meta.isexpr(stmt, (:(=), :call))
+            extract_array_ndims_expr!(dimensions, stmt.args[end - 1], loop_vars)
+            extract_array_ndims_expr!(dimensions, stmt.args[end], loop_vars)
+        elseif Meta.isexpr(stmt, :for)
+            loop_var, lower, upper, body = decompose_for_expr(stmt)
+            extract_array_ndims_expr!(dimensions, lower, loop_vars)
+            extract_array_ndims_expr!(dimensions, upper, loop_vars)
+            push!(loop_vars, loop_var)
+            extract_array_ndims_block!(dimensions, body, loop_vars)
+            pop!(loop_vars)
         end
     end
-    return array_ndims
+    return nothing
 end
 
-function extract_array_ndims_expr(
-    ::Union{Int,Float64}, ::Tuple{Vararg{Symbol}}, array_dims::NamedTuple
-)
-    return array_dims
-end
-function extract_array_ndims_expr(
-    expr::Union{Symbol,Expr},
-    loop_vars::Tuple{Vararg{Symbol}},
-    array_ndims::NamedTuple{Ns,Ts},
-) where {Ns,Ts}
-    variables = extract_variable_names_and_numdims(expr, loop_vars)
-    for var in intersect(keys(variables), Ns)
-        if variables[var] !== array_ndims[var]
+function extract_array_ndims_expr!(dimensions, expr, loop_vars)
+    for (var, n) in _variable_dimensions(expr, loop_vars)
+        if get!(dimensions, var, n) != n
             error("Variable $var has inconsistent dimensions")
         end
     end
-    return merge(array_ndims, variables)
+    return nothing
 end
 
 """
@@ -323,65 +304,43 @@ extract_variables_in_bounds_and_lhs_indices(
 ```
 """
 function extract_variables_in_bounds_and_lhs_indices(expr::Expr)
-    return extract_variables_in_bounds_and_lhs_indices(expr, (), ())
+    variables = OrderedSet{Symbol}()
+    extract_variables_in_bounds_and_lhs_indices!(variables, expr, Symbol[])
+    return Tuple(variables)
 end
-function extract_variables_in_bounds_and_lhs_indices(
-    expr::Expr, loop_vars::Tuple{Vararg{Symbol}}, variables::Tuple{Vararg{Symbol}}
-)
+function extract_variables_in_bounds_and_lhs_indices!(variables, expr::Expr, loop_vars)
     for stmt in expr.args
-        if @capture(stmt, (lhs_ = rhs_) | (lhs_ ~ rhs_))
-            if @capture(lhs, v_[indices__])
-                for index in indices
-                    variables = extract_variables_used_in_expr(index, loop_vars, variables)
+        if Meta.isexpr(stmt, (:(=), :call))
+            lhs = stmt.args[end - 1]
+            if Meta.isexpr(lhs, :ref)
+                for i in 2:length(lhs.args)
+                    union!(variables, keys(_variable_dimensions(lhs.args[i], loop_vars)))
                 end
             end
-        elseif @capture(
-            stmt,
-            for loop_var_ in lower_:upper_
-                body_
-            end
-        )
-            variables = extract_variables_in_bounds_and_lhs_indices(
-                body,
-                (loop_vars..., loop_var),
-                extract_variables_used_in_expr(
-                    upper,
-                    loop_vars,
-                    extract_variables_used_in_expr(lower, loop_vars, variables),
-                ),
-            )
+        elseif Meta.isexpr(stmt, :for)
+            loop_var, lower, upper, body = decompose_for_expr(stmt)
+            union!(variables, keys(_variable_dimensions(lower, loop_vars)))
+            union!(variables, keys(_variable_dimensions(upper, loop_vars)))
+            push!(loop_vars, loop_var)
+            extract_variables_in_bounds_and_lhs_indices!(variables, body, loop_vars)
+            pop!(loop_vars)
         end
     end
-    return variables
+    return nothing
 end
 
-function extract_variables_used_in_expr(
-    expr::Union{Int,Float64,Symbol,Expr},
-    loop_vars::Tuple{Vararg{Symbol}},
-    variables::Tuple{Vararg{Symbol}},
-)::Tuple{Vararg{Symbol}}
-    vars = extract_variable_names_and_numdims(expr, loop_vars)
-    if vars === (;)
-        return variables
-    end
-    return Tuple(union(variables, keys(vars)))
-end
-
-function simplify_lhs(::NamedTuple, lhs::Symbol)
-    return lhs
-end
-function simplify_lhs(data::NamedTuple, lhs::Expr)
-    if Meta.isexpr(lhs, :ref)
-        var = lhs.args[1]
-        indices = lhs.args[2:end]
-        for i in eachindex(indices)
-            indices[i] = simple_arithmetic_eval(data, indices[i])
-        end
-        return (var, indices...)
-    else
+Base.@nospecializeinfer function simplify_lhs(
+    data, lhs, @nospecialize(loop_vars::NamedTuple)
+)
+    lhs isa Symbol && return lhs, ()
+    if !Meta.isexpr(lhs, :ref)
         error(
             "LHS of a statement can only be a symbol or an indexing expression, but get $lhs.",
         )
+    end
+    return lhs.args[1],
+    ntuple(length(lhs.args) - 1) do i
+        simple_arithmetic_eval(data, lhs.args[i + 1], loop_vars)
     end
 end
 
@@ -427,46 +386,41 @@ extract_variables_assigned_to(
 ```
 """
 function extract_variables_assigned_to(expr::Expr)
-    return Tuple.(
-        extract_variables_assigned_to(
-            expr, Symbol[], Symbol[], Set{Symbol}(), Set{Symbol}()
-        ),
+    return Tuple.(_assigned_variables(expr))
+end
+function _assigned_variables(expr::Expr)
+    return extract_variables_assigned_to(
+        expr, OrderedSet{Symbol}(), OrderedSet{Symbol}(), Set{Symbol}(), Set{Symbol}()
     )
 end
 function extract_variables_assigned_to(
     expr::Expr,
-    logical_scalars::Vector{Symbol},
-    stochastic_scalars::Vector{Symbol},
+    logical_scalars::OrderedSet{Symbol},
+    stochastic_scalars::OrderedSet{Symbol},
     logical_arrays::Set{Symbol},
     stochastic_arrays::Set{Symbol},
 )
     for stmt in expr.args
-        if @capture(stmt, (lhs_ = rhs_))
+        if Meta.isexpr(stmt, (:(=), :call))
+            logical = Meta.isexpr(stmt, :(=))
+            lhs = stmt.args[end - 1]
             if lhs isa Symbol
-                if lhs in logical_scalars
-                    error("Logical scalar variable $lhs is assigned to more than once")
+                scalars = logical ? logical_scalars : stochastic_scalars
+                if lhs in scalars
+                    kind = logical ? "Logical" : "Stochastic"
+                    error("$kind scalar variable $lhs is assigned to more than once")
                 end
-                push!(logical_scalars, lhs)
+                push!(scalars, lhs)
             else
-                push!(logical_arrays, lhs.args[1])
+                push!(logical ? logical_arrays : stochastic_arrays, lhs.args[1])
             end
-        elseif @capture(stmt, (lhs_ ~ rhs_))
-            if lhs isa Symbol
-                if lhs in stochastic_scalars
-                    error("Stochastic scalar variable $lhs is assigned to more than once")
-                end
-                push!(stochastic_scalars, lhs)
-            else
-                push!(stochastic_arrays, lhs.args[1])
-            end
-        elseif @capture(
-            stmt,
-            for loop_var_ in lower_:upper_
-                body_
-            end
-        )
+        elseif Meta.isexpr(stmt, :for)
             extract_variables_assigned_to(
-                body, logical_scalars, stochastic_scalars, logical_arrays, stochastic_arrays
+                stmt.args[2],
+                logical_scalars,
+                stochastic_scalars,
+                logical_arrays,
+                stochastic_arrays,
             )
         end
     end
@@ -484,19 +438,20 @@ julia> concretize_colon_indexing(:(f(x[1, :])), (x = [1 2 3 4; 5 6 7 8; 9 10 11 
 :(f(x[1, 1:4]))
 ```
 """
-function concretize_colon_indexing(expr, eval_env::NamedTuple)
-    return MacroTools.postwalk(expr) do sub_expr
-        if Meta.isexpr(sub_expr, :ref)
-            v, indices... = sub_expr.args
-            for i in eachindex(indices)
-                if indices[i] == :(:)
-                    indices[i] = Expr(:call, :(:), 1, size(eval_env[v])[i])
-                end
-            end
-            return Expr(:ref, v, indices...)
+function concretize_colon_indexing(expr::Expr, eval_env::NamedTuple)
+    return concretize_colon_indexing!(copy(expr), eval_env)
+end
+
+function concretize_colon_indexing!(expr::Expr, @nospecialize(eval_env))
+    for (i, arg) in pairs(expr.args)
+        if arg isa Expr
+            concretize_colon_indexing!(arg, eval_env)
+        elseif arg === :(:) && i > 1 && Meta.isexpr(expr, :ref)
+            n = size(eval_env[expr.args[1]], i - 1)
+            expr.args[i] = Expr(:call, :(:), 1, n)
         end
-        return sub_expr
     end
+    return expr
 end
 
 """
@@ -517,25 +472,32 @@ julia> simple_arithmetic_eval((a = 1, b = [1, 2]), :(a + b[1]))
 2
 ```
 """
-function simple_arithmetic_eval(data::NamedTuple, expr::Union{Int,UnitRange{Int}})
+simple_arithmetic_eval(data, expr) = simple_arithmetic_eval(data, expr, (;))
+
+function simple_arithmetic_eval(data, expr::Union{Int,UnitRange{Int}}, loop_vars)
     return expr
 end
-function simple_arithmetic_eval(data::NamedTuple{names,Ts}, expr::Symbol) where {names,Ts}
-    if expr ∉ names
+Base.@nospecializeinfer function simple_arithmetic_eval(
+    data, expr::Symbol, @nospecialize(loop_vars::NamedTuple)
+)
+    if isdefined(loop_vars, expr)
+        return getfield(loop_vars, expr)
+    elseif !haskey(data, expr)
         throw(ArgumentError("Don't know the value of $expr."))
     end
     return Int(data[expr])
 end
-function simple_arithmetic_eval(data::NamedTuple, expr::Expr)
+Base.@nospecializeinfer function simple_arithmetic_eval(
+    data, expr::Expr, @nospecialize(loop_vars::NamedTuple)
+)
     if Meta.isexpr(expr, :call)
-        f, args... = expr.args
-        for i in eachindex(args)
-            value = simple_arithmetic_eval(data, args[i])
+        f = expr.args[1]
+        args = ntuple(length(expr.args) - 1) do i
+            value = simple_arithmetic_eval(data, expr.args[i + 1], loop_vars)
             if value isa UnitRange
                 error("Don't know how to do arithmetic between UnitRange and Integer.")
-            else
-                args[i] = Int(value)
             end
+            return Int(value)
         end
         if f == :+
             return sum(args)
@@ -554,10 +516,7 @@ function simple_arithmetic_eval(data::NamedTuple, expr::Expr)
             end
         end
     elseif Meta.isexpr(expr, :ref)
-        var, indices... = expr.args
-        for i in eachindex(indices)
-            indices[i] = simple_arithmetic_eval(data, indices[i])
-        end
+        var, indices = simplify_lhs(data, expr, loop_vars)
         return Int(data[var][indices...])
     else
         error("Don't know how to evaluate $expr.")

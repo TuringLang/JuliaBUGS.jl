@@ -751,9 +751,8 @@ function _create_modified_model(
     # have no observed descendants in the modified graph. Conditioning a former
     # generated quantity makes it an observation, so its ancestors may need to
     # move back into the model-parameter partition.
-    fixed_parameter_set = Set{VarName}(fixed_parameters)
     generated_quantity_set = if preserve_generated_quantities
-        generated_quantity_policy_model = if isempty(fixed_parameter_set)
+        generated_quantity_policy_model = if isempty(fixed_parameters)
             isnothing(model.base_model) ? model : model.base_model
         else
             model
@@ -762,16 +761,14 @@ function _create_modified_model(
             generated_quantities(generated_quantity_policy_model)
         )
         surviving_generated_quantities = find_generated_quantities_variables(
-            new_graph; fixed_parameters=fixed_parameter_set
+            new_graph; fixed_parameters
         )
         intersect(base_generated_quantities, surviving_generated_quantities)
     else
         nothing
     end
     new_graph_evaluation_data = GraphEvaluationData(
-        new_graph;
-        generated_quantities=generated_quantity_set,
-        fixed_parameters=fixed_parameter_set,
+        new_graph; generated_quantities=generated_quantity_set, fixed_parameters
     )
     new_model_parameters = new_graph_evaluation_data.model_parameters
 
@@ -835,9 +832,8 @@ function _regenerate_log_density_function(
             log_density_computation_expr, JuliaBUGS, owner_module
         )
 
-        sorted_nodes = filter(generated_sorted_nodes) do node
-            node in graph_evaluation_data.sorted_nodes
-        end
+        active_nodes = Set(graph_evaluation_data.sorted_nodes)
+        sorted_nodes = filter(in(active_nodes), generated_sorted_nodes)
 
         # Update graph evaluation data with the correct sorted nodes. Preserve the same
         # generated-quantity classification that was used to generate the function above;

@@ -54,18 +54,9 @@ struct StatementIdAttributePass{ET} <: CompilerPass
     var_to_stmt_id::Dict{VarName,Int}
 end
 
-function analyze_statement(
-    pass::StatementIdAttributePass, expr::Expr, loop_variables::NamedTuple
-)
-    lhs_expression = is_deterministic(expr) ? expr.args[1] : expr.args[2]
-    merged_env = merge(pass.env, loop_variables)
-    simplified_lhs = simplify_lhs(merged_env, lhs_expression)
-    varname = if simplified_lhs isa Symbol
-        VarName{simplified_lhs}()
-    else
-        symbol, indices... = simplified_lhs
-        VarName{symbol}(AbstractPPL.Index((indices...,), (;)))
-    end
+function analyze_statement(pass::StatementIdAttributePass, stmt::ResolvedStatement)
+    varname = lhs_varname(stmt)
+    expr = stmt.expr
 
     if varname in pass.all_variables_in_graph
         if haskey(pass.var_to_stmt_id, varname)
@@ -175,19 +166,6 @@ function _fully_fission_loop(
         end
     end
     return fissioned_stmts
-end
-
-function _sort_fissioned_stmts(stmt_dep_graph, fissioned_stmts, stmt_ids)
-    sorted_stmts = Graphs.topological_sort(stmt_dep_graph)
-    sorted_fissioned_stmts = []
-    for stmt_id in sorted_stmts
-        for (loops, stmt) in fissioned_stmts
-            if stmt_ids[first(stmt)] == stmt_id
-                push!(sorted_fissioned_stmts, (loops, stmt))
-            end
-        end
-    end
-    return sorted_fissioned_stmts
 end
 
 function _append_fissioned_group!(args, loops, stmts)
@@ -477,14 +455,11 @@ function __lower_stmt_with_omitted_target_vars(
 end
 
 function __check_for_reserved_names(model_def::Expr)
-    variable_names_and_numdims = JuliaBUGS.extract_variable_names_and_numdims(model_def)
-    variable_names = keys(variable_names_and_numdims)
-    bad_variable_names = filter(
-        variable_name ->
-            startswith(string(variable_name), "__") &&
-                endswith(string(variable_name), "__"),
-        variable_names,
-    )
+    variable_names = keys(CompilerUtils._model_dimensions(model_def))
+    bad_variable_names = [
+        name for name in variable_names if
+        startswith(string(name), "__") && endswith(string(name), "__")
+    ]
     if !isempty(bad_variable_names)
         error(
             "Variable names starting and ending with double underscores (like `__logp__`) are reserved for internal use. " *
@@ -537,7 +512,6 @@ function _generate_lowered_model_def(
         end
         return nothing, nothing
     end
-    sorted_stmt_units = nothing
     if Graphs.is_cyclic(ordering_graph)
         # Try to resolve remaining cycles by loop fusion within identical loop nests.
         stmt_units = _attempt_resolve_cycles_via_loop_fusion(
@@ -554,17 +528,12 @@ function _generate_lowered_model_def(
             end
             return nothing, nothing
         end
-        sorted_stmt_units = _sort_fissioned_stmts_by_stmt_units(
-            stmt_units, fissioned_stmts, stmt_to_stmt_id
-        )
     else
-        # Use the filtered ordering graph (with loop-carried non-negative
-        # dependences removed) to sort fissioned statements.
-        sorted_stmt_units = [
-            [stmt] for
-            stmt in _sort_fissioned_stmts(ordering_graph, fissioned_stmts, stmt_to_stmt_id)
-        ]
+        stmt_units = ((id,) for id in Graphs.topological_sort(ordering_graph))
     end
+    sorted_stmt_units = _sort_fissioned_stmts_by_stmt_units(
+        stmt_units, fissioned_stmts, stmt_to_stmt_id
+    )
     reconstructed_model_def = _reconstruct_model_def_from_stmt_units(
         sorted_stmt_units, stmt_to_stmt_id, unfusable
     )
@@ -585,24 +554,13 @@ function _generate_lowered_model_def(
         return nothing, nothing
     end
     isnothing(sorted_nodes_out) || append!(sorted_nodes_out, sorted_nodes)
-    induction_variable_values = _var_to_loop_vars(model_def, evaluation_env)
-    fixed_parameter_vars = Set{VarName}(fixed_parameters)
     generated_quantity_vars = if generated_quantities === nothing
-        Set(
-            Model.GraphEvaluationData(
-                g; fixed_parameters=fixed_parameter_vars
-            ).generated_quantities,
-        )
+        Set(Model.GraphEvaluationData(g; fixed_parameters).generated_quantities)
     else
         generated_quantities
     end
     var_types = __determine_var_types(
-        g,
-        stmt_id_to_var,
-        stmt_id_to_stmt,
-        induction_variable_values,
-        generated_quantity_vars,
-        fixed_parameter_vars,
+        g, stmt_id_to_var, stmt_id_to_stmt, generated_quantity_vars, fixed_parameters
     )
     lowered_model_def = _lower_model_def_to_represent_observe_stmts(
         reconstructed_model_def, stmt_to_stmt_id, var_types, evaluation_env
@@ -630,18 +588,14 @@ end
 
 function __cast_array_indices_to_Int(expr)
     return MacroTools.postwalk(expr) do sub_expr
-        if @capture(sub_expr, v_[indices__])
-            new_indices = Any[]
-            for index in indices
-                if index isa Int
-                    push!(new_indices, index)
-                elseif index isa Symbol || Meta.isexpr(index, :ref) # cast to Int if it's a variable
-                    push!(new_indices, Expr(:call, :Int, index))
-                else # function and range are not casted
-                    push!(new_indices, index)
+        if Meta.isexpr(sub_expr, :ref)
+            # `postwalk` has already copied the expression and visited nested indices.
+            for i in 2:length(sub_expr.args)
+                index = sub_expr.args[i]
+                if index isa Symbol || Meta.isexpr(index, :ref)
+                    sub_expr.args[i] = Expr(:call, :Int, index)
                 end
             end
-            return Expr(:ref, v, new_indices...)
         end
         return sub_expr
     end
@@ -659,87 +613,39 @@ function __qualify_builtins_with_JuliaBUGS_namespace(expr)
     end
 end
 
-struct CollectLoopInductionVariableValues{ET} <: CompilerPass
-    env::ET
-    induction_variable_values::Dict{VarName,NamedTuple}
-end
-
-function CollectLoopInductionVariableValues(env::NamedTuple)
-    return CollectLoopInductionVariableValues(env, Dict{VarName,NamedTuple}())
-end
-
-function analyze_statement(
-    pass::CollectLoopInductionVariableValues, expr::Expr, loop_variables::NamedTuple
-)
-    lhs_expression = is_deterministic(expr) ? expr.args[1] : expr.args[2]
-    merged_env = merge(pass.env, loop_variables)
-    simplified_lhs = simplify_lhs(merged_env, lhs_expression)
-    varname = if simplified_lhs isa Symbol
-        VarName{simplified_lhs}()
-    else
-        symbol, indices... = simplified_lhs
-        VarName{symbol}(AbstractPPL.Index((indices...,), (;)))
-    end
-    return pass.induction_variable_values[varname] = loop_variables
-end
-
-function _var_to_loop_vars(model_def, evaluation_env)
-    pass = CollectLoopInductionVariableValues(evaluation_env)
-    analyze_block(pass, model_def)
-    return pass.induction_variable_values
-end
-
 function __determine_var_types(
     g::JuliaBUGS.BUGSGraph,
     stmt_id_to_var,
     stmt_id_to_stmt,
-    induction_variable_values,
     generated_quantities,
     fixed_parameters,
 )
     # For each statement, collect the loop-variable values of each variable category:
     # (observed, model_parameter, generated_quantity, deterministic, fixed_parameter).
     var_types = [([], [], [], [], []) for _ in 1:length(stmt_id_to_stmt)]
-    for stmt_id in keys(stmt_id_to_stmt)
-        if !haskey(stmt_id_to_var, stmt_id)
-            continue
-        end
-        vars = stmt_id_to_var[stmt_id]
+    for (stmt_id, vars) in stmt_id_to_var
         for var in vars
-            var_type = __variable_type(g, var, generated_quantities, fixed_parameters)
-            if var_type == :observed
-                push!(var_types[stmt_id][1], induction_variable_values[var])
-            elseif var_type == :model_parameter
-                push!(var_types[stmt_id][2], induction_variable_values[var])
-            elseif var_type == :generated_quantity
-                push!(var_types[stmt_id][3], induction_variable_values[var])
-            elseif var_type == :fixed_parameter
-                push!(var_types[stmt_id][5], induction_variable_values[var])
+            node = g[var]
+            var_type = Model._classify_variable_type(
+                node.is_stochastic,
+                node.is_observed,
+                var in generated_quantities,
+                var in fixed_parameters,
+            )
+            if var_type == Model.Observation
+                push!(var_types[stmt_id][1], node.loop_vars)
+            elseif var_type == Model.ModelParameter
+                push!(var_types[stmt_id][2], node.loop_vars)
+            elseif var_type == Model.GeneratedQuantity
+                push!(var_types[stmt_id][3], node.loop_vars)
+            elseif var_type == Model.FixedParameter
+                push!(var_types[stmt_id][5], node.loop_vars)
             else
-                push!(var_types[stmt_id][4], induction_variable_values[var])
+                push!(var_types[stmt_id][4], node.loop_vars)
             end
         end
     end
     return var_types
-end
-
-function __variable_type(
-    g::JuliaBUGS.BUGSGraph, var, generated_quantities, fixed_parameters
-)
-    if g[var].is_stochastic && g[var].is_observed
-        return :observed
-    elseif var in fixed_parameters
-        return :fixed_parameter
-    elseif var in generated_quantities
-        # Outside the target closure: stochastic ones are forward-sampled and
-        # deterministic ones are recomputed in post-processing, so neither belongs in
-        # the log density.
-        return :generated_quantity
-    elseif g[var].is_stochastic
-        return :model_parameter
-    else
-        return :deterministic
-    end
 end
 
 ## transform AST to log density computation code
@@ -1211,17 +1117,8 @@ function CollectSortedNodes(env::NamedTuple)
     return CollectSortedNodes(VarName[], Expr[], env)
 end
 
-function analyze_statement(pass::CollectSortedNodes, expr::Expr, loop_variables::NamedTuple)
-    lhs_expression = is_deterministic(expr) ? expr.args[1] : expr.args[2]
-    merged_env = merge(pass.env, loop_variables)
-    simplified_lhs = simplify_lhs(merged_env, lhs_expression)
-    varname = if simplified_lhs isa Symbol
-        VarName{simplified_lhs}()
-    else
-        symbol, indices... = simplified_lhs
-        VarName{symbol}(AbstractPPL.Index((indices...,), (;)))
-    end
-    push!(pass.sorted_nodes, varname)
-    push!(pass.sorted_stmts, expr)
+function analyze_statement(pass::CollectSortedNodes, stmt::ResolvedStatement)
+    push!(pass.sorted_nodes, lhs_varname(stmt))
+    push!(pass.sorted_stmts, stmt.expr)
     return nothing
 end
