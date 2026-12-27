@@ -15,16 +15,19 @@ juliabugs_models = redirect_stderr(devnull) do
 end
 
 # Run JuliaBUGS benchmarks
-juliabugs_results = OrderedDict{Symbol,BenchmarkResult}()
+generated_results = OrderedDict{Symbol,BenchmarkResult}()
+plan_results = OrderedDict{Symbol,BenchmarkResult}()
 fwddiff_results = OrderedDict{Symbol,BenchmarkResult}()
+mooncake = AutoMooncake(; config=nothing)
 for (name, model) in zip(examples_to_benchmark, juliabugs_models)
-    generated = JuliaBUGS.set_evaluation_mode(
-        model, JuliaBUGS.UseGeneratedLogDensityFunction()
+    @info "Benchmarking JuliaBUGS" name
+    generated_results[name] = benchmark_JuliaBUGS_model(
+        model, JuliaBUGS.UseGeneratedLogDensityFunction, mooncake
     )
-    juliabugs_results[name] = benchmark_JuliaBUGS_model(
-        generated, AutoMooncake(; config=nothing)
+    plan_results[name] = benchmark_JuliaBUGS_model(model, JuliaBUGS.UseGraphPlan, mooncake)
+    fwddiff_results[name] = benchmark_JuliaBUGS_model(
+        model, JuliaBUGS.UseGraph, AutoForwardDiff()
     )
-    fwddiff_results[name] = benchmark_JuliaBUGS_model(model, AutoForwardDiff())
 end
 
 # Write markdown directly to file (not stdout)
@@ -34,39 +37,74 @@ open(output_file, "w") do io
     cpu_info = first(Sys.cpu_info())
     os_info = Sys.KERNEL
     println(io, "**Julia $(VERSION)** on $(cpu_info.model) ($(os_info))\n")
-    println(io, "Ratio = JuliaBUGS/Stan (lower is better for JuliaBUGS)\n")
-    println(io, "`# Params` shows Stan / JuliaBUGS when parameter counts differ.\n")
+    println(io, "LD = log density. ∇ = log density + gradient. Times are warm medians.\n")
     println(
         io,
-        "Log Density uses generated evaluation. Gradient columns measure log density + gradient.\n",
+        "Generated and GraphPlan use reverse-mode Mooncake. ForwardDiff uses the ordinary graph.\n",
+    )
+    println(io, "### JuliaBUGS vs Stan\n")
+    println(
+        io,
+        "JuliaBUGS time / Stan time (lower is better). Parameter counts show Stan / JuliaBUGS when they differ.\n",
     )
     println(
         io,
-        "**McRvs** = Mooncake reverse mode with generated evaluation; **FwdDiff** = ForwardDiff with graph evaluation.\n",
+        "| Model | # Params | Generated LD | GraphPlan LD | Generated ∇ | GraphPlan ∇ | ForwardDiff ∇ |",
     )
-    println(io, "| Model | # Params | Log Density Ratio | McRvs Ratio | FwdDiff Ratio |")
-    println(io, "|:------|---------:|------------------:|------------:|--------------:|")
-    for name in examples_to_benchmark
+    println(
+        io,
+        "|:------|---------:|-------------:|-------------:|------------:|------------:|--------------:|",
+    )
+    ratios = map(examples_to_benchmark) do name
         stan = stan_results[name]
-        jbugs = juliabugs_results[name]
-        params = stan.dim == jbugs.dim ? string(jbugs.dim) : "$(stan.dim) / $(jbugs.dim)"
+        generated = generated_results[name]
+        plan = plan_results[name]
+        params = stan.dim == plan.dim ? string(plan.dim) : "$(stan.dim) / $(plan.dim)"
         stan_ld, stan_grad = extract_median_time(stan)
-        jbugs_ld, jbugs_grad = extract_median_time(jbugs)
+        generated_ld, generated_grad = extract_median_time(generated)
+        plan_ld, plan_grad = extract_median_time(plan)
         _, fwddiff_grad = extract_median_time(fwddiff_results[name])
-        ld_ratio = jbugs_ld / stan_ld
-        grad_ratio = jbugs_grad / stan_grad
         @printf(
             io,
-            "| %s | %s | %.2fx | %.2fx | %.2fx |\n",
+            "| %s | %s | %.2f× | %.2f× | %.2f× | %.2f× | %.2f× |\n",
             name,
             params,
-            ld_ratio,
-            grad_ratio,
+            generated_ld / stan_ld,
+            plan_ld / stan_ld,
+            generated_grad / stan_grad,
+            plan_grad / stan_grad,
             fwddiff_grad / stan_grad
+        )
+        generated_bytes = Chairmarks.median(generated.density_and_gradient_time).bytes
+        plan_bytes = Chairmarks.median(plan.density_and_gradient_time).bytes
+        return (
+            ld=generated_ld / plan_ld,
+            grad=generated_grad / plan_grad,
+            bytes=iszero(generated_bytes) ? missing : plan_bytes / generated_bytes,
         )
     end
     println(
         io,
         "\n*Note: Stan benchmarks use hand-optimized Stan models, not direct BUGS translations. Comparison is illustrative only.*",
+    )
+
+    println(io, "\n### GraphPlan vs source generation\n")
+    println(io, "Speedup = generated time / GraphPlan time. Above 1× favors GraphPlan.\n")
+    println(io, "| Model | LD speedup | ∇ speedup | ∇ allocated bytes saved |")
+    println(io, "|:------|-----------:|----------:|------------------------:|")
+    function print_ratio(name, ld, grad, bytes)
+        saved = ismissing(bytes) ? "N/A" : @sprintf("%.1f%%", 100 * (1 - bytes))
+        @printf(io, "| %s | %.2f× | %.2f× | %s |\n", name, ld, grad, saved)
+    end
+    for (name, ratio) in zip(examples_to_benchmark, ratios)
+        print_ratio(name, ratio.ld, ratio.grad, ratio.bytes)
+    end
+    # Aggregate byte ratios before converting them to percentage savings.
+    geomean(f) = prod(f, ratios)^(1 / length(ratios))
+    print_ratio(
+        "**Geometric mean**",
+        geomean(r -> r.ld),
+        geomean(r -> r.grad),
+        geomean(r -> r.bytes),
     )
 end

@@ -47,6 +47,8 @@ jobs:
       working-directory: ./JuliaBUGS
       env:
         BENCHMARK_OUTPUT: benchmark_results.md
+        JULIA_NUM_THREADS: '1'
+        OPENBLAS_NUM_THREADS: '1'
       run: |
         julia --project=benchmark -e 'using Pkg; Pkg.instantiate()'
         julia --project=benchmark benchmark/run_benchmarks.jl

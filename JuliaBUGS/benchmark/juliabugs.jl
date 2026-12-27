@@ -71,8 +71,11 @@ function _create_JuliaBUGS_model(model_name::Symbol)
     return compile(model_def, data, inits)
 end
 
-function benchmark_JuliaBUGS_model(model::JuliaBUGS.BUGSModel, adtype)
+function benchmark_JuliaBUGS_model(graph::JuliaBUGS.BUGSModel, mode, adtype)
+    model = JuliaBUGS.set_evaluation_mode(graph, mode())
     ad_model = JuliaBUGS.BUGSModelWithGradient(model, adtype)
+    active = ad_model.base_model.evaluation_mode
+    active isa mode || error("Requested $mode with $adtype, got $active")
     dim = LogDensityProblems.dimension(model)
     params_values = JuliaBUGS.getparams(model)
     density_time = Chairmarks.@be LogDensityProblems.logdensity($ad_model, $params_values)
