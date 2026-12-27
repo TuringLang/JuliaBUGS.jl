@@ -173,8 +173,9 @@ function extract_variable_names_and_numdims(expr::Expr, excluded::Tuple{Vararg{S
         if !(sub_expr isa Expr)
             return sub_expr
         end
-        if @capture(sub_expr, f_(args__))
-            for arg in args
+        # Neither the callee nor a keyword's label is a model variable.
+        if Meta.isexpr(sub_expr, (:call, :kw))
+            for arg in Iterators.drop(sub_expr.args, 1)
                 if arg isa Symbol && arg ∉ (:nothing, :missing, :Inf) && !(arg in excluded)
                     variables[arg] = 0
                 end

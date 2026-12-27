@@ -1,5 +1,6 @@
 using JuliaBUGS
 using JuliaBUGS: @model, @of
+using JuliaSyntax: JuliaSyntax
 
 module TestPkg
 using Distributions: Normal
@@ -7,6 +8,7 @@ test_dist(x, y) = Normal(x, y)
 end
 
 custom_transform_for_test(x) = x^2 + 1
+group_score(groups; row, column) = only(row * column) + groups[1][2] - 2 * groups[2][1]
 
 #! format: off
 module CensoredFromDistributions
@@ -33,6 +35,18 @@ using Distributions: Normal
 censored = 3
 @model function normal_model((; x))
     x ~ Normal(0, 1)
+end
+end
+
+module ShadowedEquality
+using JuliaBUGS: @model
+using Distributions: Normal
+==(a, b) = false
+@model function partly_observed((; x, y))
+    for i in 1:2
+        x[i] ~ Normal()
+    end
+    y ~ Normal(x[2], 1)
 end
 end
 #! format: on
@@ -384,6 +398,149 @@ end
         @test model2 isa JuliaBUGS.BUGSModel
     end
 
+    @testset "Inline vectors and matrices track only the referenced indices" begin
+        @model function paired((; y, θ, r), shift)
+            y[1:2] ~ MvNormal([θ[1], θ[3] + shift], [1 tanh(r); tanh(r) 2])
+            for i in 1:3
+                θ[i] ~ Normal()
+            end
+            r ~ Normal()
+        end
+
+        y = [0.3, -0.5]
+        model = paired((; y), 0.2)
+        parents = [@varname(θ[1]), @varname(θ[3]), @varname(r)]
+        @test Set(edge_labels(model.g)) == Set((v, @varname(y[1:2])) for v in parents)
+        @test JuliaBUGS.generated_quantities(model) == [@varname(θ[2])]
+        generated = JuliaBUGS.set_evaluation_mode(
+            model, JuliaBUGS.UseGeneratedLogDensityFunction()
+        )
+        @test !isnothing(generated.log_density_computation_function)
+        for (a, b, r) in ((1.0, -2.0, 0.3), (-0.25, 0.75, -0.5))
+            values = Dict(zip(parents, (a, b, r)))
+            dist = MvNormal([a, b + 0.2], [1 tanh(r); tanh(r) 2])
+            expected = sum(logpdf(Normal(), v) for v in (a, b, r)) + logpdf(dist, y)
+            for m in (model, generated)
+                params = [values[v] for v in JuliaBUGS.model_parameters(m)]
+                @test LogDensityProblems.logdensity(m, params) ≈ expected
+            end
+        end
+    end
+
+    @testset "Literals of data are transformed data and resolve indices" begin
+        @model function folded((; θ, x, y), a, b)
+            for i in 1:3
+                θ[i] ~ Normal()
+            end
+            x = sum([a, b])
+            x ~ Normal(θ[sum([1, 1])], 1)
+            M = [a b; 0 1]
+            y[1:2] ~ MvNormal(M * [θ[2], 1], [1.0 0; 0 1])
+        end
+
+        y = [0.4, 1.3]
+        model = folded((; y), 2.0, 0.5)
+        @test model.evaluation_env.M == [2.0 0.5; 0.0 1.0]
+        @test JuliaBUGS.model_parameters(model) == [@varname(θ[2])]
+        @test Set(JuliaBUGS.generated_quantities(model)) ==
+            Set([@varname(θ[1]), @varname(θ[3])])
+        generated = JuliaBUGS.set_evaluation_mode(
+            model, JuliaBUGS.UseGeneratedLogDensityFunction()
+        )
+        @test !isnothing(generated.log_density_computation_function)
+        for m in (model, generated), θ in (-0.6, 0.9)
+            expected =
+                logpdf(Normal(), θ) +
+                logpdf(Normal(θ, 1), 2.5) +
+                logpdf(MvNormal([2θ + 0.5, 1], [1.0 0; 0 1]), y)
+            @test LogDensityProblems.logdensity(m, [θ]) ≈ expected
+        end
+    end
+
+    @testset "Slice nodes, nested vectors and keyword arguments in caller functions" begin
+        #! format: off
+        @model function grouped((; x, y), bias)
+            x ~ Normal()
+            p[1:2] = [x, 2 * x]
+            μ = group_score([[0, p[2]], [bias, p[1]]], row=[x 1]; column=[bias; 2])
+            y ~ TestPkg.test_dist(μ, 1)
+        end
+        #! format: on
+
+        model = grouped((; y=0.7), 0.5)
+        @test Set(edge_labels(model.g)) == Set([
+            (@varname(x), @varname(p[1:2])),
+            (@varname(p[1:2]), @varname(μ)),
+            (@varname(x), @varname(μ)),
+            (@varname(μ), @varname(y)),
+        ])
+        original = copy(model.evaluation_env.p)
+        generated = JuliaBUGS.set_evaluation_mode(
+            model, JuliaBUGS.UseGeneratedLogDensityFunction()
+        )
+        @test !isnothing(generated.log_density_computation_function)
+        for m in (model, generated), x in (-0.5, 0.25)
+            μ = 2.5 * x + 1
+            density(v) = LogDensityProblems.logdensity(m, [v])
+            @test density(x) ≈ logpdf(Normal(), x) + logpdf(Normal(μ, 1), 0.7)
+            @test ForwardDiff.derivative(density, x) ≈ -x + 2.5 * (0.7 - μ)
+        end
+        @test model.evaluation_env.p == original
+    end
+
+    @testset "A keyword value can be the only path to the observations" begin
+        @model function bounded((; z, y), upper)
+            z ~ Bernoulli(0.3)
+            for i in 1:2
+                y[i] ~ truncated(Normal(i, 1); lower=z, upper=upper)
+            end
+        end
+
+        y = [1.2, 1.9]
+        model = bounded((; y), 3.0)
+        @test JuliaBUGS.model_parameters(model) == [@varname(z)]
+        @test length(JuliaBUGS.model_parameters(bounded((;), 3.0))) == 3
+        generated = JuliaBUGS.set_evaluation_mode(
+            model, JuliaBUGS.UseGeneratedLogDensityFunction()
+        )
+        @test !isnothing(generated.log_density_computation_function)
+        joint(z) =
+            logpdf(Bernoulli(0.3), z) +
+            sum(logpdf(truncated(Normal(i, 1), z, 3.0), y[i]) for i in 1:2)
+        for m in (model, generated), z in 0:1
+            @test LogDensityProblems.logdensity(m, [float(z)]) ≈ joint(z)
+        end
+        marginalized = JuliaBUGS.set_evaluation_mode(
+            model, JuliaBUGS.UseAutoMarginalization()
+        )
+        @test LogDensityProblems.logdensity(marginalized, Float64[]) ≈
+            logsumexp([joint(0), joint(1)])
+    end
+
+    @testset "Julia expressions stay restricted to @model right-hand sides" begin
+        #! format: off
+        @test_throws "Missing constants in function arguments: bound" @model function missing_bound((; x))
+            x ~ truncated(Normal(); lower=bound)
+        end
+        #! format: on
+        for rhs in (:(f(x; scale)), :(f(x; kwargs...)))
+            @test_throws "explicit keyword argument" macroexpand(
+                @__MODULE__, :(@model function bad((; x))
+                    x ~ $rhs
+                end)
+            )
+        end
+        #! format: off
+        for rhs in (:(sum([0, 10])), :(sum([1 0; 0 1])), :(sum(x, dims=1)), :(sum(x; dims=1)))
+        #! format: on
+            @test_throws ErrorException macroexpand(@__MODULE__, :(@bugs begin
+                y = $rhs
+            end))
+            program = "model { y <- $rhs }"
+            @test_throws JuliaSyntax.ParseError macroexpand(@__MODULE__, :(@bugs($program)))
+        end
+    end
+
     @testset "Advanced Usage" begin
         @testset "unflatten usage" begin
             using JuliaBUGS: unflatten
@@ -481,4 +638,17 @@ end
     )
     @test Base.invokelatest(LogDensityProblems.logdensity, generated, [0.5]) ≈
         logpdf(Normal(0, 1), 0.5)
+end
+
+@testset "generated loop guards ignore a module's own `==`" begin
+    # Generated mode tells the observed `x[1]` from the parameter `x[2]` by loop index.
+    model = Base.invokelatest(ShadowedEquality.partly_observed, (; x=[0.3, missing], y=1.0))
+    generated = JuliaBUGS.set_evaluation_mode(
+        model, JuliaBUGS.UseGeneratedLogDensityFunction()
+    )
+    @test !isnothing(generated.log_density_computation_function)
+    expected = logpdf(Normal(), 0.3) + logpdf(Normal(), -0.4) + logpdf(Normal(-0.4, 1), 1.0)
+    for m in (model, generated)
+        @test Base.invokelatest(LogDensityProblems.logdensity, m, [-0.4]) ≈ expected
+    end
 end

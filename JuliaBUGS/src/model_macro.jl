@@ -42,6 +42,11 @@ y ~ dnorm(mu, tau)     # y follows a normal distribution
 theta ~ dgamma(a, b)   # theta follows a gamma distribution
 ```
 
+The right-hand side of `=` or `~` can include vector and matrix literals, nested vectors,
+and calls with explicit keyword arguments, such as `MvNormal([a, b], [1 ρ; ρ 1])` or
+`truncated(Normal(); lower=a)`. The graph tracks the variables in the elements and keyword
+values. Keyword arguments apply to calls inside the body, not to the model signature.
+
 # Returns
 
 The generated function returns a `BUGSModel` object when called with appropriate arguments.
@@ -112,7 +117,7 @@ function _generate_model_definition(model_function_expr, __source__, __module__)
 
     model_def = _add_line_number_nodes(Expr(:block, body_expr...))
     Parser.warn_cumulative_density_deviance(model_def)
-    bugs_ast = Parser.bugs_top(model_def, __source__)
+    bugs_ast = Parser.bugs_top(model_def, __source__, _model_expression)
 
     param_parse_result = _parse_parameter_destructuring(param_destructure)
     param_parse_result === nothing && return :(throw(
@@ -142,6 +147,35 @@ function _generate_model_definition(model_function_expr, __source__, __module__)
         bugs_ast,
         __module__,
     )
+end
+
+# Only right-hand sides in `@model` use Julia's array and keyword syntax. Lower literals
+# to calls so the graph sees the element expressions and Julia constructs the value.
+function _model_expression(expr, line_num)
+    if Meta.isexpr(expr, :vcat) && any(row -> Meta.isexpr(row, :row), expr.args)
+        # A single block can span a whole row, e.g. `[a b; c]` with a two-column `c`.
+        rows = [Meta.isexpr(row, :row) ? row.args : (row,) for row in expr.args]
+        widths = Expr(:call, GlobalRef(Core, :tuple), length.(rows)...)
+        entries = [_model_expression(x, line_num) for row in rows for x in row]
+        return Expr(:call, GlobalRef(Base, :hvcat), widths, entries...)
+    elseif Meta.isexpr(expr, (:vect, :hcat, :vcat))
+        entries = [_model_expression(x, line_num) for x in expr.args]
+        return Expr(:call, GlobalRef(Base, expr.head), entries...)
+    elseif Meta.isexpr(expr, :parameters)
+        return Expr(:parameters, [_model_keyword(kw, line_num) for kw in expr.args]...)
+    elseif Meta.isexpr(expr, :kw)
+        return _model_keyword(expr, line_num)
+    end
+    return Parser.bugs_expression(expr, line_num, _model_expression)
+end
+
+function _model_keyword(kw, line_num)
+    if !Meta.isexpr(kw, :kw, 2) || !(kw.args[1] isa Symbol)
+        error(
+            "Expected an explicit keyword argument `name=value` in @model at $line_num: $kw"
+        )
+    end
+    return Expr(:kw, kw.args[1], _model_expression(kw.args[2], line_num))
 end
 
 # Validate a compiled model's `evaluation_env` against an `of` type annotation.

@@ -607,25 +607,29 @@ function _generate_lowered_model_def(
     lowered_model_def = _lower_model_def_to_represent_observe_stmts(
         reconstructed_model_def, stmt_to_stmt_id, var_types, evaluation_env
     )
-    return __cast_array_indices_to_Int(
-        __pin_censored(
-            __qualify_builtins_with_JuliaBUGS_namespace(lowered_model_def), eval_module
-        ),
-    ),
+    return __cast_array_indices_to_Int(__pin_model_calls(lowered_model_def, eval_module)),
     reconstructed_model_def
 end
 
-# The generated function resolves names in JuliaBUGS, where `censored` has the BUGS
-# meaning, while the node functions resolve them in `eval_module`. Under `@model` that is
-# the caller's module, so `censored` is pinned to the binding the node functions call.
-function __pin_censored(expr, eval_module::Module)
-    ref = GlobalRef(eval_module, :censored)
-    return MacroTools.postwalk(expr) do sub_expr
-        if Meta.isexpr(sub_expr, :call) && sub_expr.args[1] === :censored
-            return Expr(:call, ref, sub_expr.args[2:end]...)
-        end
-        return sub_expr
+# Generated bookkeeping resolves in JuliaBUGS. Model calls, including the root of a
+# qualified name, must instead resolve where the graph's node functions run. Loop ranges
+# and `if` guards are JuliaBUGS scaffolding, so only loop bounds and branches are pinned.
+function __pin_model_calls(expr, eval_module::Module)
+    pin(x) = __pin_model_calls(x, eval_module)
+    expr isa Expr || return expr
+    if Meta.isexpr(expr, :for) # `for i = l:h`, as written by `__gen_loop_expr`
+        loop_var, range = expr.args[1].args
+        range = Expr(:call, range.args[1], map(pin, range.args[2:end])...)
+        return Expr(:for, Expr(:(=), loop_var, range), pin(expr.args[2]))
+    elseif Meta.isexpr(expr, (:if, :elseif))
+        return Expr(expr.head, expr.args[1], map(pin, expr.args[2:end])...)
     end
+    args = Any[pin(arg) for arg in expr.args]
+    # `~` and `≂` still mark parameter and observation statements.
+    if Meta.isexpr(expr, (:call, :.)) && args[1] isa Symbol && args[1] ∉ (:~, :≂)
+        args[1] = GlobalRef(eval_module, args[1])
+    end
+    return Expr(expr.head, args...)
 end
 
 function __cast_array_indices_to_Int(expr)
@@ -642,18 +646,6 @@ function __cast_array_indices_to_Int(expr)
                 end
             end
             return Expr(:ref, v, new_indices...)
-        end
-        return sub_expr
-    end
-end
-
-function __qualify_builtins_with_JuliaBUGS_namespace(expr)
-    function_names = (:phi,)
-    return MacroTools.postwalk(expr) do sub_expr
-        if @capture(sub_expr, func_(args__))
-            if func in function_names
-                return MacroTools.@q(JuliaBUGS.$func($(args...)))
-            end
         end
         return sub_expr
     end

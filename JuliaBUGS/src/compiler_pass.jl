@@ -246,18 +246,34 @@ function evaluate(expr::Expr, env::NamedTuple{variable_names}) where {variable_n
             elseif f ∈ BUGSPrimitives.BUGS_FUNCTIONS ∪ (:+, :-, :*, :/, :^)
                 _f = getfield(BUGSPrimitives, f)
                 return _f(args...)
+            elseif f ∈ ARRAY_LITERAL_CALLS
+                return getglobal(f.mod, f.name)(args...)
             else
                 return Expr(:call, f, args...)
             end
         else
             return Expr(:call, f, args...)
         end
+    elseif Meta.isexpr(expr, (:parameters, :kw))
+        # Constant propagation only knows positional BUGS calls. Leave keyword
+        # dispatch to the node function in the model's defining module.
+        return expr
     else
         error("Unsupported expression: $var")
     end
 end
 
+# `@model` lowers array literals to these calls. With known entries, so is the array.
+const ARRAY_LITERAL_CALLS = (
+    GlobalRef(Base, :vect),
+    GlobalRef(Base, :hcat),
+    GlobalRef(Base, :vcat),
+    GlobalRef(Base, :hvcat),
+    GlobalRef(Core, :tuple), # `hvcat`'s row widths
+)
+
 is_resolved(::Missing) = false
+is_resolved(::Tuple{Vararg{Int}}) = true # `hvcat`'s row widths
 is_resolved(::Union{Int,Float64}) = true
 is_resolved(::Array{<:Union{Int,Float64}}) = true
 is_resolved(::Array{Missing}) = false
@@ -648,9 +664,19 @@ function evaluate_and_track_dependencies(var::Expr, env)
         if all(is_resolved, args) &&
             f ∈ BUGSPrimitives.BUGS_FUNCTIONS ∪ (:+, :-, :*, :/, :^, :(:), :getindex)
             return getfield(JuliaBUGS, f)(args...), Tuple(dependencies)
+        elseif all(is_resolved, args) && f ∈ ARRAY_LITERAL_CALLS
+            return getglobal(f.mod, f.name)(args...), Tuple(dependencies)
         else
             return missing, Tuple(dependencies)
         end
+    elseif Meta.isexpr(var, (:parameters, :kw))
+        # `f(x, k=v)` has a direct :kw; `f(x; k=v)` groups them in :parameters.
+        values = var.head === :kw ? (var.args[2],) : var.args
+        for value in values
+            _, deps = evaluate_and_track_dependencies(value, env)
+            union!(dependencies, deps)
+        end
+        return missing, Tuple(dependencies)
     else
         error("Unexpected expression type: $var")
     end
