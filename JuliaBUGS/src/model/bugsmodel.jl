@@ -607,7 +607,8 @@ Initialize the model with a NamedTuple of initial values, the values are expecte
 function initialize!(
     model::BUGSModel, initial_params::NamedTuple{<:Any,<:Tuple{Vararg{AllowedValue}}}
 )
-    given_params = VarName[]
+    # Conditioned and fixed variables are not set here, so they stay as they were.
+    given_params = setdiff(model.given_params, parameters(model))
     for (i, vn) in enumerate(model.graph_evaluation_data.sorted_nodes)
         is_stochastic = model.graph_evaluation_data.is_stochastic_vals[i]
         is_observed = model.graph_evaluation_data.is_observed_vals[i]
@@ -644,9 +645,8 @@ Initialize the model with a vector of initial values, the values can be in trans
 """
 function initialize!(model::BUGSModel, initial_params::AbstractVector)
     evaluation_env, _ = AbstractPPL.evaluate!!(model, initial_params)
-    return BangBang.setproperties!!(
-        model, (; evaluation_env, given_params=model_parameters(model))
-    )
+    given_params = union(model.given_params, model_parameters(model))
+    return BangBang.setproperties!!(model, (; evaluation_env, given_params))
 end
 
 """
