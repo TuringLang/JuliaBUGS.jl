@@ -86,10 +86,10 @@ end
     find_initial_params(rng::Random.AbstractRNG, model::BUGSModelWithGradient)
 
 Call `draw_initial_params` until the log density and its gradient are finite.
-Throw an `ArgumentError` after 1000 draws, or when every value is given and the start is not finite.
+Throw an `ArgumentError` after 1000 draws, or as soon as another draw cannot help.
 """
 function find_initial_params(rng::Random.AbstractRNG, model::BUGSModelWithGradient)
-    previous, logp = nothing, -Inf
+    previous, only_gradient_failed = nothing, false
     for _ in 1:1000
         params = try
             draw_initial_params(rng, model.base_model)
@@ -100,12 +100,23 @@ function find_initial_params(rng::Random.AbstractRNG, model::BUGSModelWithGradie
         end
         # Nothing was drawn, so another attempt would give the same start.
         params == previous && break
-        logp, gradient = LogDensityProblems.logdensity_and_gradient(model, params)
-        isfinite(logp) && all(isfinite, gradient) && return params
         previous = params
+        logp, gradient = try
+            LogDensityProblems.logdensity_and_gradient(model, params)
+        catch e
+            # Only thrown where the log density is finite, so sampling would throw it too.
+            e isa LinearAlgebra.PosDefException || rethrow()
+            only_gradient_failed = true
+            break
+        end
+        isfinite(logp) && all(isfinite, gradient) && return params
+        # Differentiating can also make the log density non-finite, so evaluate it alone.
+        only_gradient_failed |= isfinite(
+            LogDensityProblems.logdensity(model.base_model, params)
+        )
     end
-    advice = if isfinite(logp)
-        "The log density was finite but its gradient was not, so try another `adtype`."
+    advice = if only_gradient_failed
+        "The log density was finite but its gradient failed, so try another `adtype`."
     else
         "Give other initial values to `compile` or `initialize!`, or pass `initial_params` to `sample`."
     end

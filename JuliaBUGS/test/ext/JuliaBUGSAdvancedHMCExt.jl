@@ -60,7 +60,7 @@
 
     @testset "sample starts from the given values" begin
         # The step size is too small to leave the start.
-        function sample_starts(model)
+        function sample_starts(model; adtype=AutoReverseDiff(; compile=false))
             starts = Vector{Float64}[]
             function callback(rng, model, sampler, transition, state, iteration; kwargs...)
                 return iteration == 1 && push!(starts, sort(transition.z.θ))
@@ -72,7 +72,7 @@
                 MCMCSerial(),
                 3,
                 3;
-                adtype=AutoReverseDiff(; compile=false),
+                adtype,
                 callback,
                 n_adapts=0,
                 progress=false,
@@ -108,9 +108,32 @@
             a ~ dunif(0, 1)
             y ~ dunif(0, a)
         end
-        @test_throws "finite log density" sample_starts(
+        @test_throws "Give other initial values" sample_starts(
             compile(bounded, (; y=0.5), (; a=0.3))
         )
+
+        # At `x = 0`, ForwardDiff rejects the negative derivative of `p[1]` with a
+        # `DomainError` and the asymmetric derivative of `S` with a `PosDefException`.
+        zero_probability = @bugs begin
+            x ~ dnorm(0, 1)
+            p[1] = -x
+            p[2] = 1 + x
+            y ~ dcat(p[1:2])
+        end
+        asymmetric = @bugs begin
+            x ~ dnorm(0, 1)
+            S[1, 1] = 1
+            S[1, 2] = x
+            S[2, 1] = -x
+            S[2, 2] = 1
+            y[1:2] ~ MvNormal(mu[1:2], S[1:2, 1:2])
+        end
+        for (model_def, data) in
+            ((zero_probability, (; y=2)), (asymmetric, (; y=[1.0, 2.0], mu=[0.0, 0.0])))
+            @test_throws "try another `adtype`" sample_starts(
+                compile(model_def, data, (; x=0.0)); adtype=AutoForwardDiff()
+            )
+        end
     end
 
     @testset "Generation of parameter names" begin
