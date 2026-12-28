@@ -1,40 +1,5 @@
 name = "Ice: non-parametric smoothing in an age-cohort model"
 
-model_def = @bugs begin
-    for i in 1:I
-        cases[i] ~ dpois(mu[i])
-        mu[i] = expr(log(pyr[i]) + alpha[age[i]] + beta[year[i]])
-    end
-    betamean[1] = 2 * beta[2] - beta[3]
-    Nneighs[1] = 1
-    betamean[2] = (2 * beta[1] + 4 * beta[3] - beta[4]) / 5
-    Nneighs[2] = 5
-    for k in 3:(K - 2)
-        betamean[k] = (4 * beta[k - 1] + 4 * beta[k + 1] - beta[k - 2] - beta[k + 2]) / 6
-        Nneighs[k] = 6
-    end
-    betamean[K - 1] = (2 * beta[K] + 4 * beta[K - 2] - beta[K - 3]) / 5
-    Nneighs[K - 1] = 5
-    betamean[K] = 2 * beta[K - 1] - beta[K - 2]
-    Nneighs[K] = 1
-    for k in 1:K
-        betaprec[k] = Nneighs[k] * tau
-    end
-    for k in 1:K
-        beta[k] ~ dnorm(betamean[k], betaprec[k])
-        logRR[k] = beta[k] - beta[5]
-        var"tau.like"[k] = Nneighs[k] * beta[k] * (beta[k] - betamean[k])
-    end
-    alpha[1] = 0.0
-    for j in 2:Nage
-        alpha[j] ~ dnorm(0, 1.0E-6)
-    end
-    d = 0.0001 + sum(var"tau.like"[:]) / 2
-    r = 0.0001 + K / 2
-    tau ~ dgamma(r, d)
-    sigma = 1 / sqrt(tau)
-end
-
 original = """
 model {
     for (i in 1:I) {
@@ -123,4 +88,4 @@ reference_results = (
     var"sigma" = (mean = 0.05195, std = 0.03977)
 )
 
-ice = Example(name, model_def, original, data, inits, inits_alternative, reference_results)
+ice = Example(name, original, data, inits, inits_alternative, reference_results)

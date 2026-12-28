@@ -1,38 +1,5 @@
 name = "LSAT: item response"
 
-model_def = @bugs begin
-    # Calculate individual (binary) responses to each test from Multinomial data
-    for j in 1:culm[1]
-        for k in 1:T
-            r[j, k] = response[1, k]
-        end
-    end
-
-    for i in 2:R
-        for j in (culm[i - 1] + 1):culm[i]
-            for k in 1:T
-                r[j, k] = response[i, k]
-            end
-        end
-    end
-
-    # Rasch model
-    for j in 1:N
-        for k in 1:T
-            p[j, k] = logistic(beta * theta[j] - alpha[k])
-            r[j, k] ~ dbern(p[j, k])
-        end
-        theta[j] ~ dnorm(0, 1)
-    end
-
-    # Priors
-    for k in 1:T
-        alpha[k] ~ dnorm(0, 0.0001)
-        a[k] = alpha[k] - mean(alpha[:])
-    end
-    beta ~ dunif(0, 1000)
-end
-
 original = """
 model {
     # Calculate individual (binary) responses to each test from multinomial data
@@ -112,4 +79,4 @@ inits_alternative = (alpha = [1.0, 1.0, 1.0, 1.0, 1.0], beta = 2)
 
 reference_results = nothing
 
-lsat = Example(name, model_def, original, data, inits, inits_alternative, reference_results)
+lsat = Example(name, original, data, inits, inits_alternative, reference_results)

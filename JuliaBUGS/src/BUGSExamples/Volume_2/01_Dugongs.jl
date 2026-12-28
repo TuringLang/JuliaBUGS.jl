@@ -1,18 +1,5 @@
 name = "Dugongs: nonlinear growth curve"
 
-model_def = @bugs begin
-    for i in 1:N
-        Y[i] ~ dnorm(mu[i], tau)
-        mu[i] = alpha - beta * pow(gamma, x[i])
-    end
-    alpha ~ dunif(0, 100)
-    beta ~ dunif(0, 100)
-    gamma ~ dunif(0.5, 1.0)
-    tau ~ dgamma(0.001, 0.001)
-    sigma = 1 / sqrt(tau)
-    U3 = logit(gamma)
-end
-
 original = """
 model {
     for( i in 1 : N ) {
@@ -49,4 +36,4 @@ reference_results = (
 )
 
 dugongs = Example(
-    name, model_def, original, data, inits, inits_alternative, reference_results)
+    name, original, data, inits, inits_alternative, reference_results)

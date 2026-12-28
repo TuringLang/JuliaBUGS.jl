@@ -1,18 +1,5 @@
 name = "Jaws: repeated measures analysis of variance"
 
-model_def = @bugs begin
-    beta0 ~ dnorm(0.0, 0.001)
-    beta1 ~ dnorm(0.0, 0.001)
-    for i in 1:N
-        Y[i, 1:M] ~ dmnorm(mu[:], Omega[:, :])
-    end
-    for j in 1:M
-        mu[j] = beta0 + beta1 * age[j]
-    end
-    Omega[1:M, 1:M] ~ dwish(R[:, :], 4)
-    Sigma[1:M, 1:M] = inverse(Omega[:, :])
-end
-
 original = """
 model
 {
@@ -65,4 +52,4 @@ reference_results = (
     var"mu[1]" = (mean = 48.63, std = 48.64), var"mu[2]" = (mean = 49.58, std = 49.58),
     var"mu[3]" = (mean = 50.52, std = 50.52), var"mu[4]" = (mean = 51.48, std = 51.48))
 
-jaws = Example(name, model_def, original, data, inits, inits_alternative, reference_results)
+jaws = Example(name, original, data, inits, inits_alternative, reference_results)

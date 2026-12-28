@@ -1,20 +1,5 @@
 name = "Birats: a bivariate normal hierarchical model"
 
-model_def = @bugs begin
-    for i in 1:N
-        beta[i, 1:2] ~ dmnorm(var"mu.beta"[:], R[:, :])
-        for j in 1:T
-            Y[i, j] ~ dnorm(mu[i, j], tauC)
-            mu[i, j] = beta[i, 1] + beta[i, 2] * x[j]
-        end
-    end
-
-    var"mu.beta"[1:2] ~ dmnorm(mean[:], prec[:, :])
-    R[1:2, 1:2] ~ dwish(Omega[:, :], 2)
-    tauC ~ dgamma(0.001, 0.001)
-    sigma = 1 / sqrt(tauC)
-end
-
 original = """
 model {
     for( i in 1 : N ) {
@@ -149,4 +134,4 @@ reference_results = (
 )
 
 birats = Example(
-    name, model_def, original, data, inits, inits_alternative, reference_results)
+    name, original, data, inits, inits_alternative, reference_results)

@@ -1,22 +1,5 @@
 name = "Mice: Weibull regression"
 
-model_def = @bugs begin
-    for i in 1:M
-        for j in 1:N
-            t[i, j] ~ censored(dweib(r, mu[i]), var"t.cen"[i, j], nothing)
-        end
-        mu[i] = exp(beta[i])
-        beta[i] ~ dnorm(0.0, 0.001)
-        median[i] = pow(log(2) * exp(-(beta[i])), 1 / r)
-    end
-
-    # r ~ dexp(0.001)
-    r ~ dunif(0.1, 10)
-    var"veh.control" = beta[2] - beta[1]
-    var"test.sub" = beta[3] - beta[1]
-    var"pos.control" = beta[4] - beta[1]
-end
-
 original = """
 model {
     for(i in 1 : M) {
@@ -53,4 +36,4 @@ inits_alternative = (beta = [0.0, 0.0, 0.0, 0.0], r = 2)
 
 reference_results = nothing
 
-mice = Example(name, model_def, original, data, inits, inits_alternative, reference_results)
+mice = Example(name, original, data, inits, inits_alternative, reference_results)

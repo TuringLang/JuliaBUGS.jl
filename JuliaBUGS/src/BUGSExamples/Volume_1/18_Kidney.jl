@@ -1,30 +1,5 @@
 name = "Kidney: Weibull regression with random efects"
 
-model_def = @bugs begin
-    for i in 1:N
-        for j in 1:M
-            # Survival times bounded below by censoring times:
-            t[i, j] ~ censored(dweib(r, mu[i, j]), var"t.cen"[i, j], nothing)
-            mu[i, j] = exp(alpha + var"beta.age" * age[i, j] + var"beta.sex" * sex[i] +
-                           var"beta.dis"[disease[i]] + b[i])
-        end
-        # Random effects:
-        b[i] ~ dnorm(0.0, tau)
-    end
-
-    # Priors:
-    alpha ~ dnorm(0.0, 0.0001)
-    var"beta.age" ~ dnorm(0.0, 0.0001)
-    var"beta.sex" ~ dnorm(0.0, 0.0001)
-    # beta.dis[1] <- 0; # corner-point constraint
-    for k in 2:4
-        var"beta.dis"[k] ~ dnorm(0.0, 0.0001)
-    end
-    tau ~ dgamma(1.0E-3, 1.0E-3)
-    r ~ dgamma(1.0, 1.0E-3)
-    sigma = 1 / sqrt(tau) # s.d. of random effects
-end
-
 original = """
 model {
     for (i in 1 : N) {
@@ -195,4 +170,4 @@ inits_alternative = (
 reference_results = nothing
 
 kidney = Example(
-    name, model_def, original, data, inits, inits_alternative, reference_results)
+    name, original, data, inits, inits_alternative, reference_results)
