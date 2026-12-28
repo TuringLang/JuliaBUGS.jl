@@ -96,6 +96,14 @@
             @test all(x -> abs(x) < 2, first.(starts))
         end
 
+        # The prior of `x` only exists for `a > 1`, which most draws are not.
+        dependent = @bugs begin
+            a ~ dnorm(10, 1)
+            x ~ dnorm(0, a - 1)
+            y ~ dnorm(x, 1)
+        end
+        @test length(sample_starts(compile(dependent, (; y=1.0)))) == 3
+
         bounded = @bugs begin
             a ~ dunif(0, 1)
             y ~ dunif(0, a)

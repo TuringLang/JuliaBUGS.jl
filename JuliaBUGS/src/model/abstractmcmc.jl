@@ -91,7 +91,13 @@ Throw an `ArgumentError` after 1000 draws, or when every value is given and the 
 function find_initial_params(rng::Random.AbstractRNG, model::BUGSModelWithGradient)
     previous, logp = nothing, -Inf
     for _ in 1:1000
-        params = draw_initial_params(rng, model.base_model)
+        params = try
+            draw_initial_params(rng, model.base_model)
+        catch e
+            # A drawn value can be impossible for the distribution of a later parameter.
+            is_impossible_point(e) || rethrow()
+            continue
+        end
         # Nothing was drawn, so another attempt would give the same start.
         params == previous && break
         logp, gradient = LogDensityProblems.logdensity_and_gradient(model, params)
