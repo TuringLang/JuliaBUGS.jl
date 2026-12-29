@@ -56,6 +56,8 @@ chain = AbstractMCMC.sample(
 summarystats(chain)
 ```
 
+This fit is slow. One chain takes about 40 minutes.
+
 The chain starts from the initial values given to the model. A second set, for another chain, is available as `example.inits_alternative`.
 
 ## Results
