@@ -9,6 +9,7 @@
 ### Bug Fixes
 
 - Mooncake can now differentiate the `logpdf` of a `to_distribution` model, which used to throw (#604, closes #603).
+- ForwardDiff can now differentiate models that give `dmnorm`, `dmt` or `dwish` a matrix that depends on the parameters, such as Jaws, on Julia 1.11 and 1.12. It often threw a `PosDefException` (closes #609).
 
 ## 0.18.5
 

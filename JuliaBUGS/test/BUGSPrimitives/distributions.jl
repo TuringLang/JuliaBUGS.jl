@@ -10,6 +10,23 @@
         inv(A) rtol = 1e-6
 end
 
+@testset "ForwardDiff differentiates through a matrix argument" begin
+    # On Julia 1.11 and 1.12, the inverse of this matrix has slightly asymmetric derivatives.
+    A = [
+        1.0 -0.421554 0.15512
+        -0.421554 1.0 0.447138
+        0.15512 0.447138 1.0
+    ]
+    x = [1.0, 2.0, 3.0]
+    for f in (
+        T -> logpdf(dmnorm(zeros(3), T), x),
+        T -> logpdf(dmt(zeros(3), T, 5), x),
+        R -> logpdf(dwish(R, 3), A),
+    )
+        @test ForwardDiff.gradient(f, A) ≈ ReverseDiff.gradient(f, A)
+    end
+end
+
 @testset "Example model with dwish and dmnorm" begin
     model_def = @bugs begin
         A[1:2, 1:2] ~ dwish(B[:, :], 2)
