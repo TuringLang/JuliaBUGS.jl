@@ -51,12 +51,13 @@ The model, data and initial values come from `JuliaBUGS.BUGSExamples.VOLUME_2.sc
 
 ## Sampling
 
-We draw posterior samples with the NUTS sampler from AdvancedHMC, rebuilding the model with gradient support first. The chain starts from the initial values given to the model.
+We draw posterior samples with the NUTS sampler from AdvancedHMC. This model is large, so we switch to the [generated log density](../inference/evaluation_modes.md), whose gradient is more than 100 times faster here than in the default graph mode. One chain still takes about 15 minutes. It starts from the initial values given to the model.
 
 ```julia
 using AbstractMCMC, AdvancedHMC, ADTypes, Mooncake, FlexiChains
 
-model = schools(data, example.inits; adtype=AutoMooncake(; config=nothing))
+model = JuliaBUGS.set_evaluation_mode(model, JuliaBUGS.UseGeneratedLogDensityFunction())
+model = JuliaBUGS.BUGSModelWithGradient(model, AutoMooncake(; config=nothing))
 
 n_samples, n_adapts = 2000, 1000
 chain = AbstractMCMC.sample(
