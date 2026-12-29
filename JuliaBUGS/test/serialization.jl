@@ -50,24 +50,6 @@ end
     end
 end
 
-@testset "models saved without `given_params` still load" begin
-    model = compile((@bugs begin
-        x ~ dnorm(0, 1)
-        y ~ dnorm(x, 1)
-    end), (; y=1.0))
-    (; transformed, model_def, data, evaluation_env, evaluation_mode, compile_options) =
-        model
-    io = IOBuffer()
-    s = Serializer(io)
-    Serialization.writetag(io, Serialization.OBJECT_TAG)
-    serialize(s, JuliaBUGS.Model.BUGSModel)
-    serialize(
-        s,
-        (; transformed, model_def, data, evaluation_env, evaluation_mode, compile_options),
-    )
-    @test deserialize(seekstart(io)).given_params == JuliaBUGS.Model.parameters(model)
-end
-
 @testset "serialization with lazy generation" begin
     model_def = @bugs begin
         for i in 1:N

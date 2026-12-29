@@ -356,16 +356,15 @@ JuliaBUGS.@bugs_primitive Normal Gamma Bernoulli
             model_def = @bugs begin
                 x ~ Normal(0, 1)
                 y ~ Normal(x, 1)
-                z ~ Normal(y, 1)
             end
 
-            model = compile(model_def, (; z=2.5), (; x=1.0))
+            model = compile(model_def, (;), (; x=1.0))
             for inits in ((; y=3.0), [3.0])
                 model_cond = initialize!(condition(model, (; x=0.5)), inits)
-                for model_decond in
-                    (decondition(model_cond), decondition(model_cond, [@varname(x)]))
-                    @test Set(model_decond.given_params) == Set(parameters(model))
-                end
+                @test issetequal(decondition(model_cond).given_params, parameters(model))
+                @test issetequal(
+                    decondition(model_cond, [@varname(x)]).given_params, parameters(model)
+                )
             end
         end
 

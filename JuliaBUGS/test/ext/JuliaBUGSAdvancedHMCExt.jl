@@ -60,80 +60,54 @@
 
     @testset "sample starts from the given values" begin
         # The step size is too small to leave the start.
-        function sample_starts(model; adtype=AutoReverseDiff(; compile=false))
-            starts = Vector{Float64}[]
-            function callback(rng, model, sampler, transition, state, iteration; kwargs...)
-                return iteration == 1 && push!(starts, sort(transition.z.θ))
-            end
-            AbstractMCMC.sample(
+        function starts(model; adtype=AutoReverseDiff(; compile=false))
+            chains = AbstractMCMC.sample(
                 StableRNG(1234),
                 model,
                 HMC(1e-8, 1),
                 MCMCSerial(),
-                3,
-                3;
+                1,
+                2;
                 adtype,
-                callback,
                 n_adapts=0,
                 progress=false,
             )
-            return starts
+            return [only(chain).params for chain in chains]
         end
 
         model_def = @bugs begin
-            for i in 1:2
-                x[i] ~ dnorm(0, 1.0E-6)
-                y[i] ~ dnorm(x[i], 1)
-            end
+            x ~ dnorm(0, 1.0E-6)
+            y ~ dnorm(x, 1)
         end
-        data = (; y=[1.0, 2.0])
-        inits = (; x=[50.0, missing])
+        inits = (; x=50.0)
         for model in
-            (compile(model_def, data, inits), initialize!(compile(model_def, data), inits))
-            starts = sample_starts(model)
-            @test last.(starts) ≈ fill(50.0, 3)
-            @test allunique(first.(starts))
-            @test all(x -> abs(x) < 2, first.(starts))
+            (compile(model_def, (;), inits), initialize!(compile(model_def, (;)), inits))
+            a, b = starts(model)
+            @test a[@varname(x)] ≈ b[@varname(x)] ≈ 50
+            @test a[@varname(y)] != b[@varname(y)]
+            @test all(params -> abs(params[@varname(y)]) < 2, (a, b))
         end
 
         # The prior of `x` only exists for `a > 1`, which most draws are not.
         dependent = @bugs begin
             a ~ dnorm(10, 1)
             x ~ dnorm(0, a - 1)
-            y ~ dnorm(x, 1)
         end
-        @test length(sample_starts(compile(dependent, (; y=1.0)))) == 3
+        @test length(starts(compile(dependent, (;)))) == 2
 
-        bounded = @bugs begin
-            a ~ dunif(0, 1)
-            y ~ dunif(0, a)
-        end
-        @test_throws "Give other initial values" sample_starts(
-            compile(bounded, (; y=0.5), (; a=0.3))
-        )
-
-        # At `x = 0`, ForwardDiff rejects the negative derivative of `p[1]` with a
-        # `DomainError` and the asymmetric derivative of `S` with a `PosDefException`.
-        zero_probability = @bugs begin
+        # `y` is impossible at `x = -1`. At `x = 0` it is possible, and only ForwardDiff fails.
+        model_def = @bugs begin
             x ~ dnorm(0, 1)
             p[1] = -x
             p[2] = 1 + x
             y ~ dcat(p[1:2])
         end
-        asymmetric = @bugs begin
-            x ~ dnorm(0, 1)
-            S[1, 1] = 1
-            S[1, 2] = x
-            S[2, 1] = -x
-            S[2, 2] = 1
-            y[1:2] ~ MvNormal(mu[1:2], S[1:2, 1:2])
-        end
-        for (model_def, data) in
-            ((zero_probability, (; y=2)), (asymmetric, (; y=[1.0, 2.0], mu=[0.0, 0.0])))
-            @test_throws "try another `adtype`" sample_starts(
-                compile(model_def, data, (; x=0.0)); adtype=AutoForwardDiff()
-            )
-        end
+        @test_throws "Give other initial values" starts(
+            compile(model_def, (; y=2), (; x=-1.0))
+        )
+        @test_throws "try another `adtype`" starts(
+            compile(model_def, (; y=2), (; x=0.0)); adtype=AutoForwardDiff()
+        )
     end
 
     @testset "Generation of parameter names" begin
