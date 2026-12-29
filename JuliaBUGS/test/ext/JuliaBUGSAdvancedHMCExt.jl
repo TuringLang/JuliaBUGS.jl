@@ -58,6 +58,58 @@
         @test occursin("adtype", sprint(showerror, caught))
     end
 
+    @testset "sample starts from the given values" begin
+        # The step size is too small to leave the start.
+        function starts(model; adtype=AutoReverseDiff(; compile=false))
+            chains = AbstractMCMC.sample(
+                StableRNG(1234),
+                model,
+                HMC(1e-8, 1),
+                MCMCSerial(),
+                1,
+                2;
+                adtype,
+                n_adapts=0,
+                progress=false,
+            )
+            return [only(chain).params for chain in chains]
+        end
+
+        model_def = @bugs begin
+            x ~ dnorm(0, 1.0E-6)
+            y ~ dnorm(x, 1)
+        end
+        inits = (; x=50.0)
+        for model in
+            (compile(model_def, (;), inits), initialize!(compile(model_def, (;)), inits))
+            a, b = starts(model)
+            @test a[@varname(x)] ≈ b[@varname(x)] ≈ 50
+            @test a[@varname(y)] != b[@varname(y)]
+            @test all(params -> abs(params[@varname(y)]) < 2, (a, b))
+        end
+
+        # The prior of `x` only exists for `a > 1`, which most draws are not.
+        dependent = @bugs begin
+            a ~ dnorm(10, 1)
+            x ~ dnorm(0, a - 1)
+        end
+        @test length(starts(compile(dependent, (;)))) == 2
+
+        # `y` is impossible at `x = -1`. At `x = 0` it is possible, and only ForwardDiff fails.
+        model_def = @bugs begin
+            x ~ dnorm(0, 1)
+            p[1] = -x
+            p[2] = 1 + x
+            y ~ dcat(p[1:2])
+        end
+        @test_throws "Give other initial values" starts(
+            compile(model_def, (; y=2), (; x=-1.0))
+        )
+        @test_throws "try another `adtype`" starts(
+            compile(model_def, (; y=2), (; x=0.0)); adtype=AutoForwardDiff()
+        )
+    end
+
     @testset "Generation of parameter names" begin
         model_def = @bugs begin
             x[1:2] ~ dmnorm(mu[:], sigma[:, :])

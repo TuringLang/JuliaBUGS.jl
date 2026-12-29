@@ -352,6 +352,22 @@ JuliaBUGS.@bugs_primitive Normal Gamma Bernoulli
             @test isfinite(logp)
         end
 
+        @testset "Given values stay given" begin
+            model_def = @bugs begin
+                x ~ Normal(0, 1)
+                y ~ Normal(x, 1)
+            end
+
+            model = compile(model_def, (;), (; x=1.0))
+            for inits in ((; y=3.0), [3.0])
+                model_cond = initialize!(condition(model, (; x=0.5)), inits)
+                @test issetequal(decondition(model_cond).given_params, parameters(model))
+                @test issetequal(
+                    decondition(model_cond, [@varname(x)]).given_params, parameters(model)
+                )
+            end
+        end
+
         @testset "Error handling" begin
             model_def = @bugs begin
                 x ~ Normal(0, 1)

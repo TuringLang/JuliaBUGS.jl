@@ -547,8 +547,8 @@ function decondition(model::BUGSModel)
         )
     end
 
-    restored_model = BangBang.setproperty!!(
-        model.base_model, :evaluation_env, model.evaluation_env
+    restored_model = BangBang.setproperties!!(
+        model.base_model, (; model.evaluation_env, model.given_params)
     )
     isempty(fixed_parameters(model)) && return restored_model
     return _create_modified_model(
