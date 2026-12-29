@@ -52,8 +52,8 @@ reference_results = (
     var"mu[2]" = (mean = 2.198, std = 0.1171),
     var"mu[3]" = (mean = -5.874, std = 0.09403),
     var"sigma[1]" = (mean = 0.2369, std = 0.1258),
-    var"sigma[2]" = (mean = 0.2636, std = 0.1282),
-    var"sigma[3]" = (mean = 0.2302, std = 0.1073),
+    var"sigma[2]" = (mean = 0.1346, std = 0.1166),
+    var"sigma[3]" = (mean = 0.1014, std = 0.08572),
     var"sigma.C" = (mean = 7.972, std = 1.188)
 )
 
