@@ -101,14 +101,7 @@ function find_initial_params(rng::Random.AbstractRNG, model::BUGSModelWithGradie
         # Nothing was drawn, so another attempt would give the same start.
         params == previous && break
         previous = params
-        logp, gradient = try
-            LogDensityProblems.logdensity_and_gradient(model, params)
-        catch e
-            # Only thrown where the log density is finite, so sampling would throw it too.
-            e isa LinearAlgebra.PosDefException || rethrow()
-            only_gradient_failed = true
-            break
-        end
+        logp, gradient = LogDensityProblems.logdensity_and_gradient(model, params)
         isfinite(logp) && all(isfinite, gradient) && return params
         # Differentiating can also make the log density non-finite, so evaluate it alone.
         only_gradient_failed |= isfinite(
