@@ -1,5 +1,13 @@
 # JuliaBUGS Changelog
 
+## 0.18.7
+
+### Bug Fixes
+
+- `@bugs` strings no longer drop the rest of an expression after a comment. With `x <- a # note` followed by `+ b`, `x` was set to `a`, without an error. Models written this way now give different results (#613).
+- `@bugs` strings now accept `a[i -b]`, `a[1 :n]`, `x<--1` with another statement after it, line breaks before `,`, `)`, `<-` and `~`, another statement on the same line after `T(...)`, `C(...)` or a loop, and names such as `x.true` and `end.a` (#613).
+- `@bugs` blocks that other macros build without line numbers keep every statement. Every second statement was skipped (#613).
+
 ## 0.18.6
 
 ### Improvements
@@ -12,9 +20,6 @@
 - Mooncake can now differentiate the `logpdf` of a `to_distribution` model, which used to throw (#604, closes #603).
 - ForwardDiff can now differentiate models that give `dmnorm`, `dmt` or `dwish` a matrix that depends on the parameters, such as Jaws, on Julia 1.11 and 1.12. It often threw a `PosDefException` (closes #609).
 - `BUGSExamples.VOLUME_2.biopsies` now has its own initial values. It held those of the multivariate Orange Trees example. The reference results of `orange_trees` and `jaws` now match the published ones (#611).
-- `@bugs` strings no longer drop the rest of an expression after a comment. With `x <- a # note` followed by `+ b`, `x` was set to `a`, without an error. Models written this way now give different results (#613).
-- `@bugs` strings now accept `a[i -b]`, `a[1 :n]`, `x<--1` with another statement after it, line breaks before `,`, `)`, `<-` and `~`, another statement on the same line after `T(...)`, `C(...)` or a loop, and names such as `x.true` and `end.a` (#613).
-- `@bugs` blocks that other macros build without line numbers keep every statement. Every second statement was skipped (#613).
 
 ## 0.18.5
 
