@@ -1,4 +1,4 @@
-name = "Schools: ranking schoolexamination results using multivariate hierarcical models"
+name = "Schools: ranking school examination results using multivariate hierarchical models"
 
 original = """
 model
