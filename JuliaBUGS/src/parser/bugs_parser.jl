@@ -29,7 +29,14 @@ function ProcessState(text::String, replace_period=true, allow_eq=true)
         throw(JuliaSyntax.ParseError(JuliaSyntax.SourceFile(text), diagnostics, :none))
     end
     return ProcessState(
-        token_vec, 1, 1, text, Any[], Diagnostic[], replace_period, allow_eq
+        normalize_tokens(token_vec, text),
+        1,
+        1,
+        text,
+        Any[],
+        Diagnostic[],
+        replace_period,
+        allow_eq,
     )
 end
 
@@ -38,6 +45,34 @@ WHITELIST = KSet"Whitespace Comment NewlineWs EndMarker for in , { } ( ) [ ] : ;
 # in `var"..."` to avoid syntax error in the generated Julia program
 # full list of possible tokens are here: https://github.com/JuliaLang/JuliaSyntax.jl/blob/main/src/kinds.jl
 JULIA_RESERVED_WORDS_W_O_FOR = KSet"baremodule begin break catch const continue do export elseif end export finally function global if import let local macro module quote return struct try using where while"
+
+RESERVED_WORD_KINDS = Dict(string(k) => k for k in JULIA_RESERVED_WORDS_W_O_FOR)
+
+# The tokens follow Julia syntax, which reads `<--` as an arrow, the `-1` in `x<-1` as a number, and
+# the reserved word in `1:global` as a name. Give every sign and reserved word its own kind.
+function normalize_tokens(token_vec, text)
+    token(k, range) = Token(JuliaSyntax.SyntaxHead(k, JuliaSyntax.EMPTY_FLAGS), range)
+    tokens = Token[]
+    for t in token_vec
+        word = untokenize(t, text)
+        if kind(t) == K"<--"
+            low = first(t.range)
+            push!(tokens, token(K"<", low:low))
+            push!(tokens, token(K"-", (low + 1):(low + 1)))
+            push!(tokens, token(K"-", (low + 2):(low + 2)))
+        elseif kind(t) ∈ KSet"Integer Float" && first(word) in ('+', '-', '−')
+            digits = nextind(text, first(t.range))
+            sign = first(word) == '+' ? K"+" : K"-"
+            push!(tokens, token(sign, first(t.range):(digits - 1)))
+            push!(tokens, Token(t.head, digits:last(t.range)))
+        elseif kind(t) == K"Identifier" && haskey(RESERVED_WORD_KINDS, word)
+            push!(tokens, token(RESERVED_WORD_KINDS[word], t.range))
+        else
+            push!(tokens, t)
+        end
+    end
+    return tokens
+end
 
 function ProcessState(ps::ProcessState)
     return ProcessState(
@@ -69,7 +104,7 @@ function discard!(ps::ProcessState)
 end
 
 function expect!(ps::ProcessState, expected::String, substitute=nothing)
-    process_trivia!(ps)
+    process_inline_trivia!(ps)
     if peek_raw(ps) != expected
         add_diagnostic!(ps, "Expecting '$expected'")
     else
@@ -197,6 +232,23 @@ function process_trivia!(ps::ProcessState, skip_newline=true)
     end
 end
 
+# A comment or line break inside a statement would end it early in Julia, so write a space instead.
+function process_inline_trivia!(ps::ProcessState)
+    while peek(ps) ∈ KSet"Whitespace Comment NewlineWs"
+        consume!(ps, peek(ps) == K"Whitespace" ? nothing : " ")
+    end
+end
+
+# Inside an index, Julia reads `i -b` and `1 :n` as two entries. Match a space before with one after.
+function consume_operator!(ps::ProcessState)
+    before = last(ps.julia_token_vec)
+    spaced = before isa String ? endswith(before, ' ') : kind(before) == K"Whitespace"
+    consume!(ps)
+    if spaced && peek(ps) ∉ KSet"Whitespace Comment NewlineWs"
+        push!(ps.julia_token_vec, " ")
+    end
+end
+
 function process_toplevel!(ps::ProcessState)
     expect_and_discard!(ps, "model")
     expect!(ps, "{", "begin ") # add extra white space before `begin` in case of "model{x...}" become "beginx ...end"
@@ -223,11 +275,22 @@ function process_statements!(ps::ProcessState)
     while peek(ps) ∈ KSet"for Identifier Bool" || peek(ps) ∈ JULIA_RESERVED_WORDS_W_O_FOR
         if peek(ps) == K"for"
             process_for!(ps)
+            separate_statement!(ps)
         else
             # we can desugar the link function here
             process_assignment!(ps)
         end
         process_trivia!(ps)
+    end
+end
+
+# Keep the `;` after a statement, or insert one if the next statement starts on the same line.
+function separate_statement!(ps::ProcessState)
+    process_trivia!(ps, false)
+    if peek(ps) == K";"
+        consume!(ps)
+    elseif peek(ps) ∈ KSet"for Identifier Bool" || peek(ps) ∈ JULIA_RESERVED_WORDS_W_O_FOR
+        push!(ps.julia_token_vec, ";")
     end
 end
 
@@ -247,25 +310,6 @@ function process_assignment!(ps::ProcessState)
         discard!(ps) # discard the "<"
         discard!(ps) # discard the "-"
         push!(ps.julia_token_vec, "=")
-    elseif peek(ps) == K"<" &&
-        peek(ps, 2) ∈ KSet"Integer Float" &&
-        startswith(peek_raw(ps, 2), "-") # special case: `a <-1` is tokenized as `a`, `<`, and `-1`
-        t = ps.token_vec[ps.current_index + 1]
-        low = t.range.start
-        high = t.range.stop
-        replaced_tokens = [
-            Token(JuliaSyntax.SyntaxHead(K"-", JuliaSyntax.EMPTY_FLAGS), low:low),
-            Token(t.head, (low + 1):high),
-        ]
-        splice!(ps.token_vec, ps.current_index + 1, replaced_tokens)
-        discard!(ps) # discard the "<"
-        discard!(ps) # discard the "-"
-        push!(ps.julia_token_vec, "=")
-    elseif peek(ps) == K"<--"
-        discard!(ps) # discard the "<--"
-        push!(ps.julia_token_vec, "=")
-        push!(ps.julia_token_vec, "-")
-        process_identifier_led_expression!(ps)
     else
         # TODO: handle the case when the LHS is an expression
         allowed_assignment_signs = ["~", "<-"]
@@ -323,7 +367,7 @@ function process_lhs!(ps::ProcessState)
         current_loc = first(ps.token_vec[ps.current_index].range)
         ps_copy = ProcessState(ps)
         process_variable!(ps) # might be the LHS variable or link functions that are not supported
-        process_expression!(ps_copy, KSet"~ < <-- =") # might be an expression, so terminate at the assignment sign
+        process_expression!(ps_copy, KSet"~ < =") # might be an expression, so terminate at the assignment sign
         if peek(ps) == K"(" # un-supported link function
             link_function = last_non_trivia(ps)
             if !(link_function isa String)
@@ -350,7 +394,7 @@ function process_lhs!(ps::ProcessState)
             giveup!(ps)
         end
     end
-    process_trivia!(ps)
+    process_inline_trivia!(ps)
     return nothing # return to `process_assignment!`
 end
 
@@ -383,7 +427,7 @@ end
 function process_expression!(
     ps::ProcessState, terminators=KSet"; NewlineWs EndMarker { } for , "
 )
-    process_trivia!(ps)
+    process_inline_trivia!(ps)
     if peek(ps) ∈ KSet"+ -" # only allow a single + or - at the beginning
         consume!(ps)
     end
@@ -391,15 +435,13 @@ function process_expression!(
 end
 
 function process_identifier_led_expression!(ps, terminators=KSet"; NewlineWs EndMarker")
-    process_trivia!(ps)
+    process_inline_trivia!(ps)
     if peek(ps) ∈ terminators
         return nothing
     end
     while true
+        operand_start = ps.current_index
         if peek(ps) ∈ KSet"Integer Float"
-            # `-2` will be tokenized to token `-2`, which means the current design allow "- -2"
-            # the tokenizer handles this well and in a intuitive way; may not be native to BUGS, but
-            # it's a unambiguous syntax, so we allow it
             consume!(ps)
         elseif peek(ps) == K"Identifier"
             if peek(ps, 2) == K"("
@@ -440,13 +482,14 @@ function process_identifier_led_expression!(ps, terminators=KSet"; NewlineWs End
             process_expression!(ps, KSet")")
             expect!(ps, ")")
         end
-        process_trivia!(ps, false)
+        has_operand = ps.current_index > operand_start
+        if K"NewlineWs" ∉ terminators || peek_next_non_trivia(ps) ∈ KSet"+ - * / ^"
+            process_inline_trivia!(ps) # the statement continues, maybe on a later line
+        else
+            process_trivia!(ps, false)
+        end
 
-        if peek_next_non_trivia(ps) ∈ KSet"+ - * / ^"
-            while peek(ps) == K"NewlineWs"
-                discard!(ps)
-            end
-        elseif peek(ps) ∈ terminators
+        if peek(ps) ∈ terminators
             if peek(ps) == K";" # others will be consumed by process_trivia!
                 consume!(ps)
             elseif peek(ps) == K"for" # in case of `for(i in 1:10)`, otherwise `fori ...`
@@ -456,11 +499,7 @@ function process_identifier_led_expression!(ps, terminators=KSet"; NewlineWs End
         end
 
         if peek(ps) ∈ KSet"+ - * / ^"
-            consume!(ps)
-        elseif peek(ps) ∈ KSet"Integer Float" && startswith(peek_raw(ps), "-")
-            push!(ps.julia_token_vec, "- ")
-            push!(ps.julia_token_vec, peek_raw(ps)[2:end])
-            discard!(ps)
+            has_operand ? consume_operator!(ps) : consume!(ps) # a sign stays next to its number
         elseif peek(ps) ∈ KSet"Identifier for" # heuristic: the ";" is forgotten, so insert one
             push!(ps.julia_token_vec, ";")
             process_statements!(ps)
@@ -469,7 +508,7 @@ function process_identifier_led_expression!(ps, terminators=KSet"; NewlineWs End
                 ps, "Expecting operator one of + - * / ^, but got $(peek_raw(ps))"
             )
         end
-        process_trivia!(ps)
+        process_inline_trivia!(ps)
     end
 end
 
@@ -505,20 +544,11 @@ function process_tilde_rhs!(ps::ProcessState)
             process_expression!(ps, KSet")")
         end
         expect!(ps, ")")
-        if peek(ps) == K";"
-            consume!(ps)
-        end
-        return nothing
+    else
+        push!(julia_token_vec, buffer...)
+        ps.julia_token_vec = julia_token_vec
     end
-
-    push!(julia_token_vec, buffer...)
-    ps.julia_token_vec = julia_token_vec
-
-    if peek(ps) == K";"
-        consume!(ps)
-    elseif peek_next_non_trivia(ps, false) == K"Identifier" # heuristic: the ";" is forgotten, so insert one
-        push!(julia_token_vec, ";")
-    end
+    return separate_statement!(ps)
 end
 
 function process_variable!(ps::ProcessState, allow_indexing=true)
@@ -537,7 +567,7 @@ function process_variable!(ps::ProcessState, allow_indexing=true)
 
     # deal with cases like `a.b.c` and `a.b.c[i]`
     if peek(ps, 2) == K"."
-        if peek(ps, 3) != K"Identifier"
+        if peek(ps, 3) ∉ KSet"Identifier Bool" && peek(ps, 3) ∉ JULIA_RESERVED_WORDS_W_O_FOR
             add_diagnostic!(ps, "Variable names can't end with '.'.")
             return nothing
         end
@@ -545,11 +575,7 @@ function process_variable!(ps::ProcessState, allow_indexing=true)
         while peek(ps) == K"Identifier" ||
                   peek(ps) ∈ JULIA_RESERVED_WORDS_W_O_FOR ||
                   peek(ps) == K"Bool"
-            if peek(ps) ∈ JULIA_RESERVED_WORDS_W_O_FOR || peek(ps) == K"Bool"
-                push!(variable_name_buffer, "var\"$(peek_raw(ps))\"") # wrap in `var"..."` to avoid syntax error
-            else
-                push!(variable_name_buffer, peek_raw(ps))
-            end
+            push!(variable_name_buffer, peek_raw(ps))
             discard!(ps)
             if peek(ps) != K"."
                 break
@@ -611,7 +637,7 @@ end
 function process_index!(ps)
     process_expression!(ps, KSet": , ]")
     if peek_raw(ps) == ":"
-        consume!(ps)
+        consume_operator!(ps)
         process_expression!(ps, KSet", ]")
     end
 end
