@@ -2,8 +2,13 @@
 
 ## 0.18.6
 
+### Bug Fixes
+
+- A generated log density of an `@model` model now finds functions defined in the model's module. Calling one threw an `UndefVarError` in `UseGeneratedLogDensityFunction` mode, though graph mode worked.
+
 ### Improvements
 
+- `@model` accepts inline vectors, matrices, nested vectors and explicit keyword arguments on the right of `=` and `~`, for example `MvNormal([a, b], [1 ρ; ρ 1])` and `truncated(Normal(); lower=a)`. Both forms of `@bugs` keep their existing syntax.
 - A `BUGSModelDef` now displays as the `@bugs begin ... end` block that defines it, which parses back to the same model. It displayed `BUGSModelDef:` followed by a `quote` block (#597).
 
 ### Bug Fixes

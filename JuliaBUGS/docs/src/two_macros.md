@@ -40,7 +40,8 @@ The `@model` macro defines a model-generating *function* with full Julia scope. 
 
 - Has access to all imports and functions in the calling module
 - Requires explicit imports of BUGS primitives
-- More flexible for Julia integration
+- Supports [inline arrays and keyword arguments](model_macro.md#Inline-arrays-and-keyword-arguments)
+  in right-hand-side expressions, unlike either form of `@bugs`
 
 ```julia
 using JuliaBUGS.BUGSPrimitives: dnorm

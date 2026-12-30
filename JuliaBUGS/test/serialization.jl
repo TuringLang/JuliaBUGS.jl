@@ -1,20 +1,22 @@
-serialization_normal(mu, sigma) = Normal(mu, sigma)
+serialization_normal(mu, sigma; offset=0) = Normal(mu + offset, sigma)
 
 @model function serialization_normal_model((; y, mu), sigma)
     mu ~ serialization_normal(0, 10)
-    y ~ serialization_normal(mu, sigma)
+    y ~ serialization_normal(0, sigma; offset=sum([1, mu]))
 end
 
 @testset "serialization preserves @model compilation context" begin
     model = serialization_normal_model((; y=1.0), 1.0)
-    io = IOBuffer()
-    serialize(io, model)
-    seekstart(io)
-    restored = deserialize(io)
-    params = JuliaBUGS.Model.getparams(model)
+    for mode in (JuliaBUGS.UseGraph(), JuliaBUGS.UseGeneratedLogDensityFunction())
+        io = IOBuffer()
+        serialize(io, JuliaBUGS.set_evaluation_mode(model, mode))
+        seekstart(io)
+        restored = deserialize(io)
 
-    @test Base.invokelatest(LogDensityProblems.logdensity, restored, params) ==
-        Base.invokelatest(LogDensityProblems.logdensity, model, params)
+        @test restored.evaluation_mode == mode
+        @test LogDensityProblems.logdensity(restored, [0.25]) ≈
+            logpdf(Normal(0, 10), 0.25) + logpdf(Normal(1.25, 1), 1.0)
+    end
 end
 
 @testset "serialization" begin

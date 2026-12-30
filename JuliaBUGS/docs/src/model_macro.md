@@ -57,6 +57,34 @@ using JuliaBUGS.BUGSPrimitives
 end
 ```
 
+### Inline arrays and keyword arguments
+
+On the right of `=` or `~`, you can build arrays and pass explicit keyword arguments to
+Julia functions and distributions. Both can use data, model variables and expressions.
+
+```julia
+using JuliaBUGS, Distributions
+
+@model function paired((; a, b, y), ρ)
+    a ~ Normal()
+    b ~ truncated(Normal(); lower=a)
+    y[1:2] ~ MvNormal([a, b], [1 ρ; ρ 1])
+end
+
+model = paired((; y=[0.2, 1.5]), 0.25)
+```
+
+Here `a` is a parent of `b` because it supplies the value of `lower`. The keyword name
+itself is just a label. Write `lower=a` explicitly; keyword shorthand and splatting are
+unsupported. The model function still takes its inputs as positional arguments.
+
+Julia's array rules apply: `[a b]` joins columns, `[a; b]` stacks entries, and
+`[[a, b], [c, d]]` is a vector of vectors, distinct from the matrix `[a b; c d]`.
+An inline literal builds a fresh value when its expression runs. For example,
+`f([θ[1], θ[3]])` reads only those two entries and adds no extra node to the graph.
+To name a vector as one deterministic node, write `p[1:2] = [a, b]`. To define two
+nodes, write `p[1] = a` and `p[2] = b` separately.
+
 ## Type Specifications with `of`
 
 JuliaBUGS uses the `of` type system for specifying parameter structures and constraints. The full API is documented in the [AbstractPPL `of` Type System](https://turinglang.org/AbstractPPL.jl/dev/of/) page; for JuliaBUGS-specific examples and model annotations, see the [`of` Type System](of_design_doc.md) page.

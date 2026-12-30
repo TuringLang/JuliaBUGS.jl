@@ -18,36 +18,36 @@ function warn_cumulative_density_deviance(expr::Expr)
     end
 end
 
-function bugs_top(@nospecialize(expr), __source__)
+function bugs_top(@nospecialize(expr), __source__, parse_rhs=bugs_expression)
     if Meta.isexpr(expr, :block)
-        return Expr(:block, bugs_block_body(expr, __source__)...)
+        return Expr(:block, bugs_block_body(expr, __source__, parse_rhs)...)
     elseif Meta.isexpr(expr, (:(=), :for)) || MacroTools.@capture(expr, lhs_ ~ rhs_)
-        return bugs_statement(expr, __source__)
+        return bugs_statement(expr, __source__, parse_rhs)
     else
         error("Invalid model definition.")
     end
 end
 bugs_top(@nospecialize(expr)) = bugs_top(expr, LineNumberNode(0))
 
-function bugs_block_body(@nospecialize(expr), __source__)
+function bugs_block_body(@nospecialize(expr), __source__, parse_rhs)
     if !(expr.args[1] isa LineNumberNode) # if the model is given using parentheses, the first line is not a LineNumberNode
         expr.args = [__source__, expr.args...]
     end
     return [
-        bugs_statement(stmt, line_num) for (line_num, stmt) in
+        bugs_statement(stmt, line_num, parse_rhs) for (line_num, stmt) in
         Iterators.take(Iterators.partition(expr.args, 2), length(expr.args) ÷ 2) # the last line is the LineNumberNode for `end`
     ]
 end
 
-function bugs_statement(@nospecialize(expr), line_num)
+function bugs_statement(@nospecialize(expr), line_num, parse_rhs)
     if Meta.isexpr(expr, :(=))
         check_lhs(expr.args[1], :(=), line_num)
-        return Expr(:(=), expr.args[1], bugs_expression(expr.args[2], line_num))
+        return Expr(:(=), expr.args[1], parse_rhs(expr.args[2], line_num))
     elseif MacroTools.@capture(expr, lhs_ ~ rhs_)
         check_lhs(lhs, :(~), line_num)
-        return Expr(:call, :(~), lhs, bugs_expression(rhs, line_num))
+        return Expr(:call, :(~), lhs, parse_rhs(rhs, line_num))
     elseif Meta.isexpr(expr, :for)
-        return bugs_for(expr, line_num)
+        return bugs_for(expr, line_num, parse_rhs)
     else
         error(
             "Invalid statement at $line_num: $(expr). Please note that `<-` is not supported, use `=` instead.",
@@ -101,7 +101,7 @@ function check_lhs(@nospecialize(expr), assignment_sign, line_num)
     end
 end
 
-function bugs_for(@nospecialize(expr), line_num)
+function bugs_for(@nospecialize(expr), line_num, parse_rhs)
     if MacroTools.@capture(
         expr,
         for i_ in lower_:upper_
@@ -112,14 +112,14 @@ function bugs_for(@nospecialize(expr), line_num)
         lower = bugs_expression(lower, line_num)
         upper = bugs_expression(upper, line_num)
         return MacroTools.@q for $i in ($lower):($upper)
-            $(bugs_block_body(body, line_num)...)
+            $(bugs_block_body(body, line_num, parse_rhs)...)
         end
     else
         error("Invalid for loop: $(expr) at $line_num")
     end
 end
 
-function bugs_expression(expr, line_num)
+function bugs_expression(expr, line_num, parse_arg=bugs_expression)
     if expr isa Union{Int,Float64,Symbol}
         return expr
     elseif Meta.isexpr(expr, :ref)
@@ -133,7 +133,9 @@ function bugs_expression(expr, line_num)
             )
         end
 
-        return Expr(:ref, [bugs_expression(arg, line_num) for arg in expr.args]...)
+        return Expr(
+            :ref, [bugs_expression(arg, line_num, parse_arg) for arg in expr.args]...
+        )
     elseif Meta.isexpr(expr, :call)
         if @capture(expr, l_:s_:u_) # range with step is not supported
             error("Range with step is not supported, error at $line_num: $(expr)")
@@ -144,7 +146,7 @@ function bugs_expression(expr, line_num)
             expr.args[1] = :_step
         end
 
-        return Expr(:call, [bugs_expression(arg, line_num) for arg in expr.args]...)
+        return Expr(:call, [parse_arg(arg, line_num) for arg in expr.args]...)
     elseif Meta.isexpr(expr, :parameters)
         error(
             "Keyword argument syntax is not supported in BUGS, error at $line_num: $(expr)"
