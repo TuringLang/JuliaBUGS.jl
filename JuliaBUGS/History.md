@@ -5,12 +5,15 @@
 ### Improvements
 
 - A `BUGSModelDef` now displays as the `@bugs begin ... end` block that defines it, which parses back to the same model. It displayed `BUGSModelDef:` followed by a `quote` block (#597).
+- Parsing a BUGS string is about twice as fast on the example models, and the gain grows with model size. A model with 2,000 statements takes 0.2 s instead of 4.6 s (#608).
 
 ### Bug Fixes
 
 - `sample` with `NUTS` or `HMC` now starts from the values given to `compile` or `initialize!`. Without `initial_params` it ignored them and started from standard normal draws. Parameters with no given value now start from a uniform draw on (-2, 2) in unconstrained space, repeated until the log density and gradient are finite, so draws for a fixed seed change (closes #551).
 - Mooncake can now differentiate the `logpdf` of a `to_distribution` model, which used to throw (#604, closes #603).
 - ForwardDiff can now differentiate models that give `dmnorm`, `dmt` or `dwish` a matrix that depends on the parameters, such as Jaws, on Julia 1.11 and 1.12. It often threw a `PosDefException` (closes #609).
+- BUGS strings keep an expression that continues on the next line after a comment. `x <- a # note` followed by `+ b` could be read as `x <- a`, without an error. `x<--1`, `a[i -b]` and `a[1 :n]` are now read as BUGS reads them (#608).
+- BUGS strings that were silently misread now throw a `ParseError`. Statements after the closing brace of the model were ignored, and `a.b` and `a_b` in the same model became one variable. Rename one of them, or pass `replace_period=false` to keep both. Names that end in a period and empty parentheses are errors too. Data after the model that starts with `list(` is still ignored, now with a warning (#608).
 
 ## 0.18.5
 
