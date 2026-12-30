@@ -30,13 +30,16 @@ end
 bugs_top(@nospecialize(expr)) = bugs_top(expr, LineNumberNode(0))
 
 function bugs_block_body(@nospecialize(expr), __source__)
-    if !(expr.args[1] isa LineNumberNode) # if the model is given using parentheses, the first line is not a LineNumberNode
-        expr.args = [__source__, expr.args...]
+    statements = Expr[]
+    line_num = __source__
+    for arg in expr.args
+        if arg isa LineNumberNode
+            line_num = arg
+        else
+            push!(statements, bugs_statement(arg, line_num))
+        end
     end
-    return [
-        bugs_statement(stmt, line_num) for (line_num, stmt) in
-        Iterators.take(Iterators.partition(expr.args, 2), length(expr.args) ÷ 2) # the last line is the LineNumberNode for `end`
-    ]
+    return statements
 end
 
 function bugs_statement(@nospecialize(expr), line_num)
@@ -55,6 +58,14 @@ function bugs_statement(@nospecialize(expr), line_num)
     end
 end
 
+function inverse_link(f)
+    f === :log && return :exp
+    f === :logit && return :logistic
+    f === :cloglog && return :cexpexp
+    f === :probit && return :phi
+    return nothing
+end
+
 function check_lhs(expr::Symbol, assignment_sign, line_num)
     return nothing # no effect
 end
@@ -62,15 +73,8 @@ function check_lhs(@nospecialize(expr), assignment_sign, line_num)
     if Meta.isexpr(expr, :call)
         if length(expr.args) == 2
             f = expr.args[1]
-            inv_f = if f == :log
-                :exp
-            elseif f == :logit
-                :logistic
-            elseif f == :cloglog
-                :cexpexp
-            elseif f == :probit
-                :phi
-            else
+            inv_f = inverse_link(f)
+            if isnothing(inv_f)
                 error(
                     "$(String(expr.args[1])) is not a recognized link function, error at $line_num: $(expr)",
                 )
@@ -159,35 +163,17 @@ end
 function _bugs_string_input(
     prog::String, replace_period::Bool=true, no_enclosure::Bool=false
 )
-    julia_program = to_julia_program(prog, replace_period, no_enclosure)
-    expr = Base.Expr(JuliaSyntax.parsestmt(SyntaxNode, julia_program))
-    expr = MacroTools.postwalk(MacroTools.rmlines, expr)
+    _, expr = translate(prog, replace_period, no_enclosure)
+    Base.remove_linenums!(expr)
     warn_cumulative_density_deviance(expr)
-    expr = MacroTools.postwalk(expr) do sub_expr
-        if @capture(sub_expr, f_(lhs_) = rhs_) # only transform logical assignments
-            inv_f = if f == :log
-                :exp
-            elseif f == :logit
-                :logistic
-            elseif f == :cloglog
-                :cexpexp
-            elseif f == :probit
-                :phi
-            else
-                error(
-                    "$(String(f)) is not a recognized link function, at statement $(sub_expr)",
-                )
-                return sub_expr
-            end
-            # The 'rhs' will be parsed into a :block Expr, as the link function syntax is interpreted as a function definition.
-            return :($lhs = $inv_f($(rhs.args...)))
-        elseif @capture(sub_expr, f_(lhs_) ~ rhs_)
-            error("Link functions on the LHS of a `~` is not supported at: $(sub_expr)")
-        elseif @capture(sub_expr, step(args__))
-            return :(_step($(args...)))
-        else
-            return sub_expr
+    return MacroTools.postwalk(expr) do ex
+        if Meta.isexpr(ex, :(=)) && Meta.isexpr(ex.args[1], :call)
+            # Julia reads logit(p) = x as a function definition with a block body.
+            link, lhs = ex.args[1].args
+            return Expr(:(=), lhs, Expr(:call, inverse_link(link), only(ex.args[2].args)))
+        elseif Meta.isexpr(ex, :call) && ex.args[1] === :step
+            ex.args[1] = :_step
         end
+        return ex
     end
-    return expr
 end
