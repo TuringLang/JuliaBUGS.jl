@@ -48,8 +48,8 @@ inits = (beta0 = 40, beta1 = 1)
 inits_alternative = (beta0 = 10, beta1 = 10)
 
 reference_results = (
-    beta0 = (mean = 33.52, std = 33.57), beta1 = (mean = 1.889, std = 1.882),
-    var"mu[1]" = (mean = 48.63, std = 48.64), var"mu[2]" = (mean = 49.58, std = 49.58),
-    var"mu[3]" = (mean = 50.52, std = 50.52), var"mu[4]" = (mean = 51.48, std = 51.48))
+    beta0 = (mean = 33.52, std = 1.936), beta1 = (mean = 1.889, std = 0.2203),
+    var"mu[1]" = (mean = 48.63, std = 0.5504), var"mu[2]" = (mean = 49.58, std = 0.5421),
+    var"mu[3]" = (mean = 50.52, std = 0.556), var"mu[4]" = (mean = 51.47, std = 0.5904))
 
 jaws = Example(name, original, data, inits, inits_alternative, reference_results)

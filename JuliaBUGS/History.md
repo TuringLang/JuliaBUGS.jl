@@ -12,6 +12,7 @@
 - `sample` with `NUTS` or `HMC` now starts from the values given to `compile` or `initialize!`. Unless `initial_params` was passed, it ignored them and started from standard normal draws. Parameters without a given value start from a uniform draw on (-2, 2) in unconstrained space, redrawn until the log density and its gradient are finite. Draws for a fixed seed change as a result (#602, closes #551).
 - ForwardDiff now differentiates models where `dmnorm`, `dmt` or `dwish` gets a matrix that depends on the parameters, such as Jaws, on Julia 1.11 and 1.12. These often threw a `PosDefException` (#610, closes #609).
 - Mooncake now differentiates the `logpdf` of a `to_distribution` model, which used to throw (#604, closes #603).
+- `BUGSExamples.VOLUME_2.biopsies` now has its own initial values, not those of the multivariate Orange Trees example. The reference results of `orange_trees` and `jaws` now match the published ones (#611).
 
 ## 0.18.5
 
