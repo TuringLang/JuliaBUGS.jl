@@ -261,6 +261,12 @@ end
         expected = Expr(:block, :(x = 1))
         @test parse_bugs("model { x <- 1 } # comment") == expected
         @test parse_bugs("x <- 1 # comment", true, true) == expected
+
+        # WinBUGS files keep data after the model, sometimes a list and then a table
+        input = "model { x <- 1 }\n# data\nlist(N = 2)\ny[]\n3\nEND"
+        result = @test_logs (:warn, r"Ignoring the data after the model") parse_bugs(input)
+        @test result == expected
+        @test_throws ParseError to_julia_program("model { x <- 1 } list ~ dflat()")
     end
 
     @testset "Corner cases with brackets" begin
@@ -325,7 +331,7 @@ end
         @test_throws ParseError to_julia_program("f(p[1]) <- logit.p[1]", true, true)
 
         # link function on the LHS of a stochastic assignment
-        @test_throws ErrorException JuliaBUGS.Parser._bugs_string_input(
+        @test_throws "Link functions are not supported on the left of `~`" to_julia_program(
             "logit(p[1]) ~ dnorm(0, 1)", true, true
         )
 

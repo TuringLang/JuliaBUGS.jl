@@ -12,4 +12,4 @@ The parser separates signs from numeric literals and splits `<--` before reading
 
 By default, `process_variable!` replaces periods with underscores and rejects collisions such as `a.b` and `a_b` within a model. Pass `replace_period=false` to keep both names distinct.
 
-`process_toplevel!` requires the entire input to be consumed. Only whitespace and comments may follow `model { ... }`. With `no_enclosure=true`, a stray closing brace is an error.
+`process_toplevel!` rejects any code after `model { ... }`, with one exception: WinBUGS files often keep data there, so it ignores everything from a `list(` that directly follows the model and warns. With `no_enclosure=true`, a stray closing brace is an error.

@@ -113,6 +113,11 @@ function process_toplevel!(ps::ProcessState, no_enclosure=false)
     else
         expect!(ps, "}", " end")
         process_trivia!(ps)
+        # WinBUGS files often keep data and initial values after the model.
+        if peek_raw(ps) == "list" && peek(ps, 2) == K"("
+            @warn "Ignoring the data after the model, from the first `list(` to the end of the text. Pass data and initial values as `NamedTuple`s instead."
+            return nothing
+        end
     end
     peek(ps) == K"EndMarker" ||
         parse_error(ps, "Unexpected token '$(peek_raw(ps))' after model body")
@@ -146,7 +151,7 @@ function process_assignment!(ps::ProcessState)
     process_inline_trivia!(ps)
     if peek(ps) == K"~"
         isnothing(inverse) ||
-            error("Link functions on the LHS of a `~` are not supported: $lhs")
+            parse_error(ps, "Link functions are not supported on the left of `~`")
         consume!(ps)
         return process_tilde_rhs!(ps)
     elseif peek(ps) == K"="
