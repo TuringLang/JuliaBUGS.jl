@@ -40,13 +40,13 @@ The model, data and initial values come from `JuliaBUGS.BUGSExamples.VOLUME_2.bi
 
 ## Sampling
 
-The true states are discrete, so NUTS cannot update them. We sum them out with [auto-marginalization](../inference/auto_marginalization.md), and NUTS then samples only `p` and `error`.
+The true states are discrete, so NUTS cannot update them. We sum them out with [auto-marginalization](../inference/auto_marginalization.md), and NUTS then samples only `p` and `error`. With so few parameters, ForwardDiff is much faster here than Mooncake.
 
 ```julia
-using AbstractMCMC, AdvancedHMC, ADTypes, Mooncake, FlexiChains
+using AbstractMCMC, AdvancedHMC, ADTypes, ForwardDiff, FlexiChains
 
 model = JuliaBUGS.set_evaluation_mode(model, JuliaBUGS.UseAutoMarginalization())
-model = JuliaBUGS.BUGSModelWithGradient(model, AutoMooncake(; config=nothing))
+model = JuliaBUGS.BUGSModelWithGradient(model, AutoForwardDiff())
 
 n_samples, n_adapts = 2000, 1000
 chain = AbstractMCMC.sample(
@@ -55,8 +55,6 @@ chain = AbstractMCMC.sample(
 )
 summarystats(chain)
 ```
-
-This fit is slow. One chain takes about 40 minutes.
 
 The chain starts from the initial values given to the model. A second set, for another chain, is available as `example.inits_alternative`.
 
