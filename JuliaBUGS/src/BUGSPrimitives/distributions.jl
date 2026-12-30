@@ -427,8 +427,9 @@ end
 
 # A precision or scale matrix computed from parameters can come out a rounding error
 # away from symmetric, as the inverse of a matrix of dual numbers does, and `PDMat`
-# rejects it as not Hermitian. Averaging it with its transpose is exact for a matrix
-# that is already symmetric, and cheap next to the Cholesky factorization that follows.
+# rejects it as not Hermitian. The result of `_inv` below is such an inverse too.
+# Averaging a matrix with its transpose is exact for one that is already symmetric, and
+# cheap next to the Cholesky factorization that follows.
 _pdmat(M::AbstractMatrix) = PDMat((M .+ transpose(M)) ./ 2)
 
 # `Distributions.MvNormalCanon` provides this parameterization, but it errors on ReverseDiff (others, including 
@@ -447,7 +448,7 @@ p(x|μ,T) = (2π)^{-k/2} |T|^{1/2} e^{-1/2 (x-μ)' T (x-μ)}
 where ``k`` is the dimension of `x`.
 """
 function dmnorm(μ::AbstractVector, T::AbstractMatrix)
-    return MvNormal(μ, _inv(_pdmat(T)))
+    return MvNormal(μ, _pdmat(_inv(_pdmat(T))))
 end
 
 """
@@ -462,7 +463,7 @@ p(x|k,μ,Σ) = \\frac{\\Gamma((k+d)/2)}{\\Gamma(k/2) (k\\pi)^{p/2} |Σ|^{1/2}} \
 where ``p`` is the dimension of ``x``.
 """
 function dmt(μ::AbstractVector, T::AbstractMatrix, k)
-    return MvTDist(k, μ, _inv(_pdmat(T)))
+    return MvTDist(k, μ, _pdmat(_inv(_pdmat(T))))
 end
 
 """
@@ -484,7 +485,7 @@ function dwish(R::AbstractMatrix, k)
             ),
         )
     end
-    return Wishart(k, _inv(_pdmat(R)))
+    return Wishart(k, _pdmat(_inv(_pdmat(R))))
 end
 
 """

@@ -6,6 +6,12 @@
 
 - A `BUGSModelDef` now displays as the `@bugs begin ... end` block that defines it, which parses back to the same model. It displayed `BUGSModelDef:` followed by a `quote` block (#597).
 
+### Bug Fixes
+
+- `sample` with `NUTS` or `HMC` now starts from the values given to `compile` or `initialize!`. Without `initial_params` it ignored them and started from standard normal draws. Parameters with no given value now start from a uniform draw on (-2, 2) in unconstrained space, repeated until the log density and gradient are finite, so draws for a fixed seed change (closes #551).
+- Mooncake can now differentiate the `logpdf` of a `to_distribution` model, which used to throw (#604, closes #603).
+- ForwardDiff can now differentiate models that give `dmnorm`, `dmt` or `dwish` a matrix that depends on the parameters, such as Jaws, on Julia 1.11 and 1.12. It often threw a `PosDefException` (closes #609).
+
 ## 0.18.5
 
 ### Bug Fixes

@@ -44,6 +44,7 @@ end
         )
         @test Set(model.graph_evaluation_data.sorted_parameters) ==
             Set(deserialized.graph_evaluation_data.sorted_parameters)
+        @test model.given_params == deserialized.given_params
         # skip testing g
         @test model.model_def == deserialized.model_def
     end
