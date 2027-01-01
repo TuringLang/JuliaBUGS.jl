@@ -19,10 +19,6 @@ updates:
       - "/JuliaBUGS/examples"
     schedule:
       interval: "weekly"
-    ignore:
-      # From 0.7, `VNChain` is keyed by VarNames' `VarName` instead of AbstractPPL's.
-      - dependency-name: "FlexiChains"
-        versions: [">= 0.7"]
     groups:
       all-julia-packages:
         patterns:
