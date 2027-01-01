@@ -12,15 +12,22 @@ mutable struct _OpaqueClosureFunction{F} <: Function
     lock::ReentrantLock
 end
 
-function _prepare_opaque_closure(f::_OpaqueClosureFunction, signature::Type{<:Tuple})
-    return lock(f.lock) do
-        get!(f.specializations, signature) do
-            world = Base.get_world_counter()
-            ir, _ = only(Base.code_ircode(f.source, signature; world))
-            # OpaqueClosure passes captured values as a tuple in the first IR argument.
-            ir.argtypes[1] = Tuple{typeof(f.source)}
-            Base.invoke_in_world(world, Core.OpaqueClosure, ir, f.source; do_compile=true)
-        end
+# Only the resulting closure needs to specialize on the source and argument types.
+Base.@nospecializeinfer @noinline function _prepare_opaque_closure(
+    @nospecialize(f::_OpaqueClosureFunction), @nospecialize(signature::Type{<:Tuple})
+)
+    Base.@lock f.lock begin
+        closure = get(f.specializations, signature, nothing)
+        closure === nothing || return closure
+        world = Base.get_world_counter()
+        ir, _ = only(Base.code_ircode(f.source, signature; world))
+        # OpaqueClosure passes captured values as a tuple in the first IR argument.
+        ir.argtypes[1] = Tuple{typeof(f.source)}
+        closure = Base.invoke_in_world(
+            world, Core.OpaqueClosure, ir, f.source; do_compile=true
+        )
+        f.specializations[signature] = closure
+        return closure
     end
 end
 

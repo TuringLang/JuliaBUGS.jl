@@ -1,15 +1,17 @@
-struct NodeInfo{F}
+# All statements share a graph. Encoding the fresh closure type in each vertex
+# would make Julia recompile graph insertion for every statement of every model.
+struct NodeInfo
     is_stochastic::Bool
     is_observed::Bool
     is_censored::Bool
     node_function_expr::Expr
-    node_function::F
+    node_function::Function
     node_args::Tuple{Vararg{Symbol}}
     loop_vars::NamedTuple
 end
 
 const BUGSGraph = MetaGraph{
-    Int,Graphs.SimpleDiGraph{Int},<:VarName,<:NodeInfo,Nothing,Nothing,<:Any,Float64
+    Int,Graphs.SimpleDiGraph{Int},<:VarName,NodeInfo,Nothing,Nothing,<:Any,Float64
 }
 
 is_stochastic(g::BUGSGraph, v::VarName) = g[v].is_stochastic
@@ -34,46 +36,35 @@ function find_generated_quantities_variables(
     g::MetaGraph{Int,<:SimpleDiGraph,Label,VertexData};
     fixed_parameters::Set{<:Label}=Set{Label}(),
 ) where {Label,VertexData}
-    generated_quantities_variables = Set{Label}()
-    can_reach_observations = Dict{Label,Bool}()
-
-    for n in labels(g)
-        if !carries_likelihood(g, n) && n ∉ fixed_parameters
-            if !dfs_can_reach_observations(g, n, can_reach_observations, fixed_parameters)
-                push!(generated_quantities_variables, n)
-            end
-        end
-    end
-    return generated_quantities_variables
+    likelihood = Bool[carries_likelihood(g, label_for(g, v)) for v in vertices(g.graph)]
+    flags = generated_quantity_flags(
+        g.graph, likelihood, vertex_flags(g, fixed_parameters), topological_sort(g.graph)
+    )
+    return Set{Label}(label_for(g, v) for v in vertices(g.graph) if flags[v])
 end
 
-function dfs_can_reach_observations(
-    g, n, can_reach_observations, fixed_parameters=Set{typeof(n)}()
-)
-    if haskey(can_reach_observations, n)
-        return can_reach_observations[n]
+# Mark the vertices of `g` that are in `labels`.
+function vertex_flags(g::MetaGraph, labels)
+    flags = falses(nv(g.graph))
+    for label in labels
+        haskey(g, label) && (flags[code_for(g, label)] = true)
     end
+    return flags
+end
 
-    if n in fixed_parameters
-        can_reach_observations[n] = false
-        return false
+"""
+    generated_quantity_flags(graph, target, fixed, order)
+
+Mark vertices outside the target and its ancestors. Fixed vertices block propagation
+to their parents, and are never themselves generated quantities.
+"""
+function generated_quantity_flags(graph::SimpleDiGraph, target, fixed, order)
+    reaches = falses(nv(graph))
+    for v in Iterators.reverse(order)
+        fixed[v] && continue
+        reaches[v] = target[v] || any(child -> reaches[child], outneighbors(graph, v))
     end
-
-    if carries_likelihood(g, n)
-        can_reach_observations[n] = true
-        return true
-    end
-
-    can_reach = false
-    for child in MetaGraphsNext.outneighbor_labels(g, n)
-        if dfs_can_reach_observations(g, child, can_reach_observations, fixed_parameters)
-            can_reach = true
-            break
-        end
-    end
-
-    can_reach_observations[n] = can_reach
-    return can_reach
+    return .!(fixed .| reaches)
 end
 
 """

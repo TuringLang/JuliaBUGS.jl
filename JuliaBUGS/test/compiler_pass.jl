@@ -1,5 +1,3 @@
-using JuliaBUGS: CollectVariables, DataTransformation, CheckRepeatedAssignments
-using JuliaBUGS: is_resolved
 using JuliaBUGS: is_specified_by_data, is_partially_specified_as_data
 using JuliaBUGS.Parser: bugs_top
 
@@ -65,37 +63,63 @@ end
 end
 
 @testset "Constant propagation" begin
-    model_def = bugs_top(:(
-        begin
-            a = b + 1
-            c = d[1] + e[2]
-            d[1] = a * 2
+    # The index becomes known before the element it selects. A range write must
+    # wake both consumers, including the one waiting on the indirect index.
+    model_def = @bugs begin
+        a = z[k] + 1
+        b = z[1] + a
+        z[1:2] = inputs[start:stop]
+        start = k - 1
+        stop = start + 1
+        k = 2
+        y ~ dnorm(b, 1)
+    end
+    model = compile(model_def, (; inputs=[3, 8], y=11))
+    @test model.evaluation_env.a == 9
+    @test model.evaluation_env.b == 12
+    @test collect(labels(model.g)) == [@varname(y)]
+    @test LogDensityProblems.logdensity(model, Float64[]) ≈ logpdf(Normal(12, 1), 11)
+
+    # Both iterations become ready together. The first one still defines x.
+    repeated = @bugs begin
+        for i in 1:2
+            x = b + i
         end
-    ))
-    data = (b=1, e=[1, 2])
+        b = 3
+        y ~ dnorm(x, 1)
+    end
+    @test compile(repeated, (; y=2.0)).evaluation_env.x == 4
+end
 
-    non_data_scalars, non_data_array_sizes = JuliaBUGS.determine_array_sizes(
-        model_def, data
-    )
+@testset "Loop expansion and dependencies" begin
+    model_def = @bugs begin
+        y ~ dnorm(sum(z[:]), 1)
+        for i in 1:N
+            z[i] = theta[order[i]] + i
+            theta[i] ~ dnorm(0, 1)
+        end
+    end
+    for n in (2, 4)
+        order = collect(n:-1:1)
+        theta = collect(1.0:n)
+        model = compile(model_def, (; N=n, order, y=0.0), (; theta))
+        @test indegree(model.g, code_for(model.g, @varname(y))) == n
+        @test only(inneighbor_labels(model.g, @varname(z[1]))) == @varname(theta[n])
+        expected = sum(logpdf.(Normal(), theta)) + logpdf(Normal(n * (n + 1), 1), 0.0)
+        @test LogDensityProblems.logdensity(model, JuliaBUGS.getparams(model)) ≈ expected
+    end
 
-    eval_env = JuliaBUGS.create_eval_env(non_data_scalars, non_data_array_sizes, data)
-
-    pass = DataTransformation(eval_env, false, Ref(false))
-    JuliaBUGS.analyze_block(pass, model_def)
-    (; new_value_added, env) = pass
-    @test new_value_added == true
-    @test env[:a] == 2
-
-    pass = DataTransformation(env, false, Ref(true))
-    JuliaBUGS.analyze_block(pass, model_def)
-    (; new_value_added, env) = pass
-    @test new_value_added == true
-    @test env[:c] == 6
-
-    pass = DataTransformation(env, false, Ref(true))
-    JuliaBUGS.analyze_block(pass, model_def)
-    (; new_value_added, env) = pass
-    @test new_value_added == false
+    # A single scalar statement in a loop shares one vertex across iterations.
+    repeated = @bugs begin
+        for i in 1:2
+            x ~ dnorm(mu[i], 1)
+            mu[i] ~ dnorm(0, 1)
+        end
+    end
+    g = compile(repeated, (; x=0.0), (; mu=[1.0, 2.0])).g
+    @test nv(g) == 3
+    @test Set(inneighbor_labels(g, @varname(x))) == Set([@varname(mu[1]), @varname(mu[2])])
+    @test g[@varname(x)].loop_vars == (i=1,)
 end
 
 @testset "CheckRepeatedAssignments" begin

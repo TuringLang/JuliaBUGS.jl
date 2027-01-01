@@ -15,7 +15,6 @@ using MacroTools
 using OrderedCollections: OrderedDict
 using Random
 using Serialization: Serialization
-using StaticArrays
 
 import Base: ==, hash, Symbol, size
 import Distributions: truncated
@@ -253,36 +252,41 @@ function check_input(input)
     return error("Input must be of type NamedTuple or Dict. Received: $(typeof(input)).")
 end
 
-function determine_array_sizes(model_def, data)
-    pass = CollectVariables(model_def, data)
+function determine_array_sizes(
+    model_def,
+    data,
+    statements=ResolvedStatement[],
+    assignments=CompilerUtils._assigned_variables(model_def),
+)
+    env = data isa NamedTuple ? Dict{Symbol,Any}(pairs(data)) : data
+    pass = CollectVariables(model_def, env, statements, assignments)
     analyze_block(pass, model_def; warn_loop_bounds=Ref(true))
-    non_data_scalars, non_data_array_sizes = post_process(pass)
-    return non_data_scalars, non_data_array_sizes
+    return post_process(pass)
 end
 
-function check_repeated_assignments(model_def, data, array_sizes)
-    pass = CheckRepeatedAssignments(model_def, data, array_sizes)
-    analyze_block(pass, model_def)
-    conflicted_scalars, conflicted_arrays = post_process(pass)
-    return conflicted_scalars, conflicted_arrays
+function check_repeated_assignments(
+    model_def,
+    data,
+    array_sizes,
+    statements=model_def,
+    assignments=CompilerUtils._assigned_variables(model_def),
+)
+    pass = CheckRepeatedAssignments(model_def, data, array_sizes, assignments)
+    analyze_block(pass, statements)
+    return post_process(pass)
 end
 
-function compute_data_transformation(
-    non_data_scalars, non_data_array_sizes, model_def, data
+Base.@nospecializeinfer function compute_data_transformation(
+    non_data_scalars, non_data_array_sizes, statements, @nospecialize(data::NamedTuple)
 )
     eval_env = create_eval_env(non_data_scalars, non_data_array_sizes, data)
-    has_new_val = true
-    pass = DataTransformation(eval_env, false, Ref(false))
-    while has_new_val
-        pass.new_value_added = false
-        analyze_block(pass, model_def)
-        has_new_val = pass.new_value_added
-    end
+    pass = DataTransformation(eval_env, length(statements))
+    analyze_block(pass, statements)
     return concretize_eval_env(pass.env)
 end
 
-function finish_checking_repeated_assignments(
-    conflicted_scalars, conflicted_arrays, eval_env
+Base.@nospecializeinfer function finish_checking_repeated_assignments(
+    conflicted_scalars, conflicted_arrays, @nospecialize(eval_env::NamedTuple)
 )
     for scalar in conflicted_scalars
         if eval_env[scalar] isa Missing
@@ -291,8 +295,7 @@ function finish_checking_repeated_assignments(
     end
 
     for (array_name, conflict_array) in pairs(conflicted_arrays)
-        missing_values = ismissing.(eval_env[array_name])
-        conflicts = conflict_array .& missing_values
+        conflicts = conflict_array .& ismissing.(eval_env[array_name])
         if any(conflicts)
             error(
                 "$(array_name)[$(join(Tuple.(findall(conflicts)), ", "))] is assigned by both logical and stochastic variables.",
@@ -301,21 +304,28 @@ function finish_checking_repeated_assignments(
     end
 end
 
-function create_graph(model_def, eval_env, eval_module=Main)
-    pass = AddVertices(model_def, eval_env, eval_module)
-    analyze_block(pass, model_def)
-    pass = AddEdges(pass.env, pass.g, pass.vertex_id_tracker)
-    analyze_block(pass, model_def)
+Base.@nospecializeinfer function create_graph(
+    statements, @nospecialize(eval_env::NamedTuple), eval_module=Main
+)
+    pass = AddVertices(eval_env, eval_module)
+    analyze_block(pass, statements)
+    add_edges!(pass)
     return pass.g
 end
 
-function semantic_analysis(model_def, data)
-    non_data_scalars, non_data_array_sizes = determine_array_sizes(model_def, data)
+Base.@nospecializeinfer function semantic_analysis(
+    model_def, @nospecialize(data::NamedTuple), statements=ResolvedStatement[]
+)
+    env = Dict{Symbol,Any}(pairs(data))
+    assignments = CompilerUtils._assigned_variables(model_def)
+    non_data_scalars, non_data_array_sizes = determine_array_sizes(
+        model_def, env, statements, assignments
+    )
     conflicted_scalars, conflicted_arrays = check_repeated_assignments(
-        model_def, data, non_data_array_sizes
+        model_def, env, non_data_array_sizes, statements, assignments
     )
     eval_env = compute_data_transformation(
-        non_data_scalars, non_data_array_sizes, model_def, data
+        non_data_scalars, non_data_array_sizes, statements, data
     )
     finish_checking_repeated_assignments(conflicted_scalars, conflicted_arrays, eval_env)
     return eval_env
@@ -435,9 +445,13 @@ function compile(
     end
 
     data = check_input(data)
-    eval_env = semantic_analysis(model_def, data)
-    model_def = concretize_colon_indexing(model_def, eval_env)
-    g = create_graph(model_def, eval_env, eval_module)
+    # The expanded statements refer to this private AST, so resolving colons
+    # updates them too, without changing the caller's reusable definition.
+    model_def = copy(model_def)
+    statements = ResolvedStatement[]
+    eval_env = semantic_analysis(model_def, data, statements)
+    CompilerUtils.concretize_colon_indexing!(model_def, eval_env)
+    g = create_graph(statements, eval_env, eval_module)
     nonmissing_eval_env = NamedTuple{keys(eval_env)}(
         map(
             v -> begin

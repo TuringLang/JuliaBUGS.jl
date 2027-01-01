@@ -45,18 +45,14 @@ Classification of each node in the model graph.
 """
 @enum VariableType Observation ModelParameter TransformedParameter GeneratedQuantity FixedParameter
 
-@inline function _classify_variable_type(
-    vn::VarName,
-    is_stochastic::Bool,
-    is_observed::Bool,
-    generated_quantity_vars::Set{<:VarName},
-    fixed_parameter_vars::Set{<:VarName},
+function _classify_variable_type(
+    is_stochastic::Bool, is_observed::Bool, is_generated_quantity::Bool, is_fixed::Bool
 )
     return if is_stochastic && is_observed
         Observation
-    elseif vn in fixed_parameter_vars
+    elseif is_fixed
         FixedParameter
-    elseif vn in generated_quantity_vars
+    elseif is_generated_quantity
         # Outside the log-density target closure.
         GeneratedQuantity
     elseif is_stochastic
@@ -66,34 +62,6 @@ Classification of each node in the model graph.
         # Deterministic node needed during each sampling iteration.
         TransformedParameter
     end
-end
-
-function _can_reach_stochastic(
-    g::BUGSGraph,
-    vn::VarName,
-    can_reach_stochastic::Dict{VarName,Bool},
-    fixed_parameter_vars::Set{<:VarName}=Set{VarName}(),
-)
-    if haskey(can_reach_stochastic, vn)
-        return can_reach_stochastic[vn]
-    end
-
-    if vn in fixed_parameter_vars
-        can_reach_stochastic[vn] = false
-        return false
-    end
-
-    for child in MetaGraphsNext.outneighbor_labels(g, vn)
-        child_is_free_stochastic = g[child].is_stochastic && child ∉ fixed_parameter_vars
-        if child_is_free_stochastic ||
-            _can_reach_stochastic(g, child, can_reach_stochastic, fixed_parameter_vars)
-            can_reach_stochastic[vn] = true
-            return true
-        end
-    end
-
-    can_reach_stochastic[vn] = false
-    return false
 end
 
 """
@@ -153,13 +121,41 @@ generated quantities.
 """
 function GraphEvaluationData(
     g::BUGSGraph,
-    sorted_nodes::Vector{<:VarName}=VarName[
-        label_for(g, node) for node in topological_sort(g)
-    ],
+    sorted_nodes::Union{Nothing,Vector{<:VarName}}=nothing,
     active_parameters::Union{Nothing,Vector{<:VarName}}=nothing;
     generated_quantities::Union{Nothing,Set{<:VarName}}=nothing,
     fixed_parameters::Set{<:VarName}=Set{VarName}(),
 )
+    # Classify by vertex code: every variable has its own `VarName` type, so each
+    # lookup of a label in a `Dict` or a `Set` compiles again for each variable.
+    default_order = isnothing(sorted_nodes)
+    if default_order
+        codes = topological_sort(g.graph)
+        sorted_nodes = VarName[label_for(g, code) for code in codes]
+    else
+        codes = Int[code_for(g, vn) for vn in sorted_nodes]
+    end
+    nodes = Vector{JuliaBUGS.NodeInfo}(undef, nv(g.graph))
+    for (code, node) in values(g.vertex_properties)
+        nodes[code] = node
+    end
+    is_fixed = JuliaBUGS.vertex_flags(g, fixed_parameters)
+
+    is_generated_quantity = if generated_quantities !== nothing
+        JuliaBUGS.vertex_flags(g, generated_quantities)
+    else
+        # With no observations the target includes all priors and their ancestors.
+        # Otherwise only observations and censored nodes carry likelihood.
+        has_obs = any(node -> node.is_stochastic && node.is_observed, nodes)
+        target = Bool[
+            node.is_stochastic && (!has_obs || node.is_observed || node.is_censored) for
+            node in nodes
+        ]
+        # A supplied evaluation order can omit nodes. Classification needs the full DAG.
+        order = default_order ? codes : topological_sort(g.graph)
+        JuliaBUGS.generated_quantity_flags(g.graph, target, is_fixed, order)
+    end
+
     is_stochastic_vals = Array{Bool}(undef, length(sorted_nodes))
     is_observed_vals = Array{Bool}(undef, length(sorted_nodes))
     node_function_vals = Array{Any}(undef, length(sorted_nodes))
@@ -170,37 +166,10 @@ function GraphEvaluationData(
     fixed_parameter_nodes = VarName[]
     variable_types = Vector{VariableType}(undef, length(sorted_nodes))
     is_model_parameter_vals = fill(false, length(sorted_nodes))
-    fixed_parameter_vars = Set{VarName}(fixed_parameters)
 
-    if generated_quantities !== nothing
-        generated_quantity_vars = generated_quantities
-    else
-        generated_quantity_vars = find_generated_quantities_variables(
-            g; fixed_parameters=fixed_parameter_vars
-        )
-        has_observations = any(g[vn].is_observed for vn in labels(g) if g[vn].is_stochastic)
-        if !has_observations
-            # Without observations every stochastic node trivially lacks observed
-            # descendants, but those are priors to be sampled, not generated quantities.
-            # Deterministic ancestors of those stochastic parameters are needed by the
-            # target and must be recomputed during log-density evaluation; only purely
-            # terminal deterministic derived quantities remain generated quantities.
-            # `filter` preserves the `Set{VarName}` element type even when the result is
-            # empty, which a generator comprehension would not.
-            can_reach_stochastic = Dict{VarName,Bool}()
-            generated_quantity_vars = filter(
-                vn ->
-                    !g[vn].is_stochastic &&
-                        !_can_reach_stochastic(
-                            g, vn, can_reach_stochastic, fixed_parameter_vars
-                        ),
-                generated_quantity_vars,
-            )
-        end
-    end
-
-    for (i, vn) in enumerate(sorted_nodes)
-        (; is_stochastic, is_observed, node_function, loop_vars) = g[vn]
+    for (i, code) in enumerate(codes)
+        vn = sorted_nodes[i]
+        (; is_stochastic, is_observed, node_function, loop_vars) = nodes[code]
         is_stochastic_vals[i] = is_stochastic
         is_observed_vals[i] = is_observed
         node_function_vals[i] = node_function
@@ -208,7 +177,7 @@ function GraphEvaluationData(
 
         # Classify each node
         variable_types[i] = _classify_variable_type(
-            vn, is_stochastic, is_observed, generated_quantity_vars, fixed_parameter_vars
+            is_stochastic, is_observed, is_generated_quantity[code], is_fixed[code]
         )
 
         if variable_types[i] == FixedParameter
@@ -240,8 +209,8 @@ function GraphEvaluationData(
         is_model_parameter_vals,
         is_stochastic_vals,
         is_observed_vals,
-        map(identity, node_function_vals),
-        map(identity, loop_vars_vals),
+        node_function_vals,
+        loop_vars_vals,
     )
 end
 
@@ -460,16 +429,18 @@ function BUGSModel(
 
             if !is_observed
                 # Unobserved stochastic node (parameter)
-                untransformed_var_lengths[vn] = length(dist)
+                untransformed_length = length(dist)
                 # not all distributions are defined for `Bijectors.transformed`
-                transformed_var_lengths[vn] = if Bijectors.bijector(dist) == identity
-                    untransformed_var_lengths[vn]
+                transformed_length = if Bijectors.bijector(dist) == identity
+                    untransformed_length
                 else
                     length(Bijectors.transformed(dist))
                 end
+                untransformed_var_lengths[vn] = untransformed_length
+                transformed_var_lengths[vn] = transformed_length
                 if graph_evaluation_data.is_model_parameter_vals[i]
-                    untransformed_param_length += untransformed_var_lengths[vn]
-                    transformed_param_length += transformed_var_lengths[vn]
+                    untransformed_param_length += untransformed_length
+                    transformed_param_length += transformed_length
                 end
 
                 given = if haskey(initial_params, AbstractPPL.getsym(vn))
