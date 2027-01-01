@@ -287,7 +287,7 @@ end
         end
 
         @testset "Invalid function signatures" begin
-            @test_throws LoadError eval(
+            @test_throws ArgumentError eval(
                 quote
                     JuliaBUGS.@model function bad_signature(params, x, y)
                         # Should fail - first arg must be destructuring
@@ -303,7 +303,7 @@ end
                 end,
             )
 
-            @test_throws LoadError eval(
+            @test_throws ArgumentError eval(
                 quote
                     JuliaBUGS.@model function just_number(42, x)
                         # Should fail - first arg must be destructuring

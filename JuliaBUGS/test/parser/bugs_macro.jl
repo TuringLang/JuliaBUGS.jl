@@ -77,6 +77,18 @@ using JuliaBUGS.BUGSPrimitives: dgamma
         end
     end
 
+    @testset "Blocks without line numbers, as macros build them" begin
+        block = MacroTools.@q begin
+            a = 1
+            for i in 1:N
+                b[i] = a + i
+                y[i] ~ dnorm(b[i], 1)
+            end
+            c = 2
+        end
+        @test JuliaBUGS.Parser.bugs_top(deepcopy(block)) == block
+    end
+
     @testset "Disallowed syntax" begin
         # link function
         @test_throws ErrorException JuliaBUGS.Parser.bugs_top(

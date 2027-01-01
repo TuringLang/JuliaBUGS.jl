@@ -30,13 +30,16 @@ end
 bugs_top(@nospecialize(expr)) = bugs_top(expr, LineNumberNode(0))
 
 function bugs_block_body(@nospecialize(expr), __source__)
-    if !(expr.args[1] isa LineNumberNode) # if the model is given using parentheses, the first line is not a LineNumberNode
-        expr.args = [__source__, expr.args...]
+    statements = Expr[]
+    line_num = __source__
+    for arg in expr.args
+        if arg isa LineNumberNode
+            line_num = arg
+        else
+            push!(statements, bugs_statement(arg, line_num))
+        end
     end
-    return [
-        bugs_statement(stmt, line_num) for (line_num, stmt) in
-        Iterators.take(Iterators.partition(expr.args, 2), length(expr.args) ÷ 2) # the last line is the LineNumberNode for `end`
-    ]
+    return statements
 end
 
 function bugs_statement(@nospecialize(expr), line_num)

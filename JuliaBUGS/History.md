@@ -1,5 +1,13 @@
 # JuliaBUGS Changelog
 
+## 0.18.7
+
+### Bug Fixes
+
+- `@bugs` strings no longer drop the rest of an expression after a comment. With `x <- a # note` followed by `+ b`, `x` was set to `a`, without an error. Models written this way now give different results (#613).
+- `@bugs` strings now accept `a[i -b]`, `a[1 :n]`, `x<--1` with another statement after it, line breaks before `,`, `)`, `<-` and `~`, another statement on the same line after `T(...)`, `C(...)` or a loop, and names such as `x.true` and `end.a` (#613).
+- `@bugs` blocks that other macros build without line numbers keep every statement. Every second statement was skipped (#613).
+
 ## 0.18.6
 
 ### Improvements

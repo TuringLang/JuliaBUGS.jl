@@ -192,6 +192,41 @@ end
         end
     end
 
+    @testset "Layout does not change the meaning" begin
+        empty_loop = MacroTools.@q for i in 1:2
+        end
+        for (source, expected) in [
+            # comments and line breaks inside a statement
+            ("x <- a # note\n + b", [:(x = a + b)]),
+            ("x <- a # note\n -1", [:(x = a - 1)]),
+            ("x <- a\n # note\n * b", [:(x = a * b)]),
+            ("x <- - # note\n a^2", [:(x = -(a^2))]),
+            ("x\n <- f(a # note\n, b\n)", [:(x = f(a, b))]),
+            ("beta\n ~ dnorm(0, 1)", [:(beta ~ dnorm(0, 1))]),
+            # spaces around operators in an index
+            ("x <- a[i -b, i +1, i -1]", [:(x = a[i - b, i + 1, i - 1])]),
+            ("x <- a[1 :n, b * -2]", [:(x = a[1:n, b * -2])]),
+            # signs next to `<-`
+            ("x<--1", [:(x = -1)]),
+            ("x<--a^2", [:(x = -(a^2))]),
+            ("x<-1", [:(x = 1)]),
+            # statements on the same line
+            (
+                "x ~ dnorm(0, 1) T(0, ) y <- 1",
+                [:(x ~ truncated(dnorm(0, 1), 0, nothing)), :(y = 1)],
+            ),
+            ("for (i in 1:2) { }; y <- 1", [empty_loop, :(y = 1)]),
+            ("for (i in 1:2) { } y <- 1", [empty_loop, :(y = 1)]),
+            # names that contain or are Julia keywords
+            ("end.a <- x.true[i]", [:(end_a = x_true[i])]),
+            ("x <- a[1 :global]", [:(x = a[1:(var"global")])]),
+        ]
+            # a following statement shows when part of an expression is cut off
+            @test parse_bugs("model { $source\n z <- 1 }") ==
+                Expr(:block, expected..., :(z = 1))
+        end
+    end
+
     @testset "RHS lead by a minus sign" begin
         to_julia_program("y <- -x + 1+ f(x)", true, true)
     end
