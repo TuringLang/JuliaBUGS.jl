@@ -45,10 +45,10 @@ inits = (mu = 0, phi = 0, pi = 0, tau1 = 1, tau2 = 1)
 inits_alternative = (mu = 10, phi = 10, pi = 10, tau1 = 0.1, tau2 = 0.1)
 
 reference_results = (
-    equiv = (mean = 0.998, std = 0.04468),
-    mu = (mean = 1.436, std = 0.05751),
-    phi = (mean = -0.008613, std = 0.05187),
-    sigma1 = (mean = 0.1102, std = 0.03268)
+    equiv = (mean = 0.998, std = 0.04468, mc_error = 4.161E-4),
+    mu = (mean = 1.436, std = 0.05751, mc_error = 0.001952),
+    phi = (mean = -0.008613, std = 0.05187, mc_error = 4.756E-4),
+    sigma1 = (mean = 0.1102, std = 0.03268, mc_error = 9.532E-4)
 )
 
 equiv = Example(

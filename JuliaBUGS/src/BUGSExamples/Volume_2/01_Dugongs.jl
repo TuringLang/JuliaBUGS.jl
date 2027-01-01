@@ -28,11 +28,11 @@ inits = (alpha = 1, beta = 1, tau = 1, gamma = 0.9)
 inits_alternative = (alpha = 0.1, beta = 0.1, tau = 0.1, gamma = 0.6)
 
 reference_results = (
-    U3 = (mean = 1.866, std = 0.2873),
-    alpha = (mean = 2.655, std = 0.07926),
-    beta = (mean = 0.9751, std = 0.07952),
-    gamma = (mean = 0.8626, std = 0.03457),
-    sigma = (mean = 0.09917, std = 0.01503)
+    U3 = (mean = 1.866, std = 0.2873, mc_error = 0.01046),
+    alpha = (mean = 2.655, std = 0.07926, mc_error = 0.003052),
+    beta = (mean = 0.9751, std = 0.07952, mc_error = 0.001489),
+    gamma = (mean = 0.8626, std = 0.03457, mc_error = 0.001207),
+    sigma = (mean = 0.09917, std = 0.01503, mc_error = 1.541E-4)
 )
 
 dugongs = Example(

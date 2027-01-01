@@ -8,6 +8,7 @@ using JSON
 
 One BUGS example.
 `original_syntax_program` is the program in BUGS syntax, and `model_def` is that program parsed, with dotted names such as `alpha.c` kept.
+`reference_results` holds the published posterior `mean` and `std` of some variables, or `nothing`. Some also have `mc_error`, the published Monte Carlo error of the mean.
 """
 struct Example{DNT <: NamedTuple, INT <: NamedTuple, INT2 <: NamedTuple, RNT}
     name::String

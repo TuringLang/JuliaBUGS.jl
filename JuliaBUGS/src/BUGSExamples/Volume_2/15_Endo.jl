@@ -57,7 +57,7 @@ inits = (; beta = 2.0)
 inits_alternative = (; beta = 0.1)
 
 reference_results = (
-    ; beta = (mean = 1.873, std = 0.4177)
+    ; beta = (mean = 1.873, std = 0.4177, mc_error = 0.006939)
 )
 
 endo = Example(name, original, data, inits, inits_alternative, reference_results)

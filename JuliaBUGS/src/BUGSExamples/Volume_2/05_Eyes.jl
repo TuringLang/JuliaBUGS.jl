@@ -125,11 +125,11 @@ inits = (lambda = [535, missing], theta = 5, tau = 0.1)
 inits_alternative = (lambda = [100, missing], theta = 50, tau = 1)
 
 reference_results = (
-    var"P[1]" = (mean = 0.5982, std = 0.09059),
-    var"P[2]" = (mean = 0.4018, std = 0.09059),
-    var"lambda[1]" = (mean = 536.8, std = 0.9863),
-    var"lambda[2]" = (mean = 548.8, std = 1.403),
-    var"sigma" = (mean = 3.829, std = 0.7176)
+    var"P[1]" = (mean = 0.5982, std = 0.09059, mc_error = 0.001471),
+    var"P[2]" = (mean = 0.4018, std = 0.09059, mc_error = 0.001471),
+    var"lambda[1]" = (mean = 536.8, std = 0.9863, mc_error = 0.01973),
+    var"lambda[2]" = (mean = 548.8, std = 1.403, mc_error = 0.03244),
+    var"sigma" = (mean = 3.829, std = 0.7176, mc_error = 0.02037)
 )
 
 eyes = Example(name, original, data, inits, inits_alternative, reference_results)
