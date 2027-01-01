@@ -686,15 +686,137 @@ end
 """
     _compute_marginalization_order(model, node_types, stochastic_parents)
 
-Compute a topologically-valid evaluation order that reduces the frontier size
-by placing discrete finite variables immediately before their observed dependents.
+Compute a topologically-valid evaluation order that keeps the frontier small.
 
-The heuristic iterates over observed nodes and places each node's discrete finite
-parents right before it. This keeps discrete variables in the frontier briefly.
-For models with shared discrete variables, more sophisticated ordering (e.g.,
-min-degree) could further reduce frontier size, but this is NP-hard in general.
+This is `_observation_driven_order`, unless its frontier grows wider than the discrete
+parents of any single node and `_smallest_frontier_order` visits fewer combinations of
+latent values. Finding the best order is NP-hard in general.
 """
 function _compute_marginalization_order(
+    model::BUGSModel, node_types::Vector{Symbol}, stochastic_parents::Vector{Vector{Int}}
+)
+    gd = model.graph_evaluation_data
+    order = _observation_driven_order(model, node_types, stochastic_parents)
+
+    is_latent = map(eachindex(gd.sorted_nodes)) do i
+        node_types[i] == :discrete_finite &&
+            !gd.is_observed_vals[i] &&
+            gd.variable_types[i] == ModelParameter
+    end
+    latent_parents = [filter(p -> is_latent[p], parents) for parents in stochastic_parents]
+    frontiers(order) =
+        values(_precompute_minimal_cache_keys(model, order, node_types, stochastic_parents))
+    widest = maximum(length, frontiers(order); init=0)
+    widest <= maximum(length, latent_parents; init=0) && return order
+
+    support_sizes = zeros(length(is_latent))
+    for i in findall(is_latent)
+        dist = gd.node_function_vals[i](model.evaluation_env, gd.loop_vars_vals[i])
+        support_sizes[i] = length(_enumerate_discrete_values(dist))
+    end
+    n_visited(order) = sum(f -> prod(support_sizes[f]), frontiers(order))
+
+    candidate = _smallest_frontier_order(model, is_latent, latent_parents, support_sizes)
+    return n_visited(candidate) < n_visited(order) ? candidate : order
+end
+
+"""
+    _smallest_frontier_order(model, is_latent, latent_parents, support_sizes)
+
+Compute a topologically-valid evaluation order by repeatedly placing the latent that leaves
+the fewest combinations of values in the frontier, followed by every other node whose
+parents are all placed.
+
+Only latents that share a node with the frontier are compared. When there are none, the
+first available latent starts a new, independent part of the model.
+"""
+function _smallest_frontier_order(
+    model::BUGSModel,
+    is_latent::AbstractVector{Bool},
+    latent_parents::Vector{Vector{Int}},
+    support_sizes::Vector{Float64},
+)
+    gd = model.graph_evaluation_data
+    sorted_nodes = gd.sorted_nodes
+    n = length(sorted_nodes)
+    vn_to_idx = Dict(sorted_nodes[i] => i for i in 1:n)
+    children = [
+        [vn_to_idx[c] for c in MetaGraphsNext.outneighbor_labels(model.g, vn)] for
+        vn in sorted_nodes
+    ]
+    n_waiting = [
+        count(Returns(true), MetaGraphsNext.inneighbor_labels(model.g, vn)) for
+        vn in sorted_nodes
+    ]
+
+    # The latents each stochastic node's density reads, and the nodes that read each latent.
+    scopes = [is_latent[i] ? [latent_parents[i]; i] : latent_parents[i] for i in 1:n]
+    readers = [Int[] for _ in 1:n]
+    for i in 1:n, latent in scopes[i]
+        push!(readers[latent], i)
+    end
+    n_unplaced = length.(scopes)
+    n_unread = length.(readers)
+
+    order = Int[]
+    frontier = Int[]
+    roots = findall(==(0), n_waiting)
+    available = BitSet(filter(i -> is_latent[i], roots))
+    free = BitSet(filter(i -> !is_latent[i], roots))
+
+    function place!(i)
+        push!(order, i)
+        if is_latent[i]
+            push!(frontier, i)
+            foreach(reader -> n_unplaced[reader] -= 1, readers[i])
+        end
+        for latent in scopes[i]
+            n_unread[latent] -= 1
+            n_unread[latent] == 0 && filter!(!=(latent), frontier)
+        end
+        for child in children[i]
+            n_waiting[child] -= 1
+            n_waiting[child] == 0 && push!(is_latent[child] ? available : free, child)
+        end
+    end
+
+    # The factor by which placing `latent` multiplies the combinations in the frontier.
+    function growth(latent)
+        n_read = Dict{Int,Int}()
+        for reader in readers[latent]
+            n_unplaced[reader] == 1 || continue
+            for l in scopes[reader]
+                n_read[l] = get(n_read, l, 0) + 1
+            end
+        end
+        leaving = (support_sizes[l] for (l, n) in n_read if n == n_unread[l])
+        return support_sizes[latent] / prod(leaving; init=1.0)
+    end
+
+    while true
+        while !isempty(free)
+            place!(popfirst!(free))
+        end
+        isempty(available) && return order
+        # Oldest first, so that a tie goes to the latent that helps the oldest one leave.
+        linked = unique(
+            l for member in frontier for reader in readers[member] for
+            l in scopes[reader] if l in available
+        )
+        next = isempty(linked) ? first(available) : argmin(growth, linked)
+        place!(pop!(available, next))
+    end
+end
+
+"""
+    _observation_driven_order(model, node_types, stochastic_parents)
+
+Compute a topologically-valid evaluation order by iterating over the observed nodes and
+placing each node's discrete finite parents immediately before it.
+
+The frontier stays small when the observed nodes come in an order that suits the latents.
+"""
+function _observation_driven_order(
     model::BUGSModel, node_types::Vector{Symbol}, stochastic_parents::Vector{Vector{Int}}
 )
     gd = model.graph_evaluation_data
