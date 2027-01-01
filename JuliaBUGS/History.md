@@ -4,14 +4,15 @@
 
 ### Improvements
 
-- A `BUGSModelDef` now displays as the `@bugs begin ... end` block that defines it, which parses back to the same model. It displayed `BUGSModelDef:` followed by a `quote` block (#597).
+- A `BUGSModelDef` now displays as the `@bugs begin ... end` block that defines it, and that block parses back to the same model. It used to display as `BUGSModelDef:` followed by a `quote` block (#597).
+- JuliaBUGS now works with AdvancedHMC 0.9, AdvancedMH 0.9 and MCMCChains 8.2 (#601).
 
 ### Bug Fixes
 
-- `sample` with `NUTS` or `HMC` now starts from the values given to `compile` or `initialize!`. Without `initial_params` it ignored them and started from standard normal draws. Parameters with no given value now start from a uniform draw on (-2, 2) in unconstrained space, repeated until the log density and gradient are finite, so draws for a fixed seed change (closes #551).
-- Mooncake can now differentiate the `logpdf` of a `to_distribution` model, which used to throw (#604, closes #603).
-- ForwardDiff can now differentiate models that give `dmnorm`, `dmt` or `dwish` a matrix that depends on the parameters, such as Jaws, on Julia 1.11 and 1.12. It often threw a `PosDefException` (closes #609).
-- `BUGSExamples.VOLUME_2.biopsies` now has its own initial values. It held those of the multivariate Orange Trees example. The reference results of `orange_trees` and `jaws` now match the published ones (#611).
+- `sample` with `NUTS` or `HMC` now starts from the values given to `compile` or `initialize!`. Unless `initial_params` was passed, it ignored them and started from standard normal draws. Parameters without a given value start from a uniform draw on (-2, 2) in unconstrained space, redrawn until the log density and its gradient are finite. Draws for a fixed seed change as a result (#602, closes #551).
+- ForwardDiff now differentiates models where `dmnorm`, `dmt` or `dwish` gets a matrix that depends on the parameters, such as Jaws, on Julia 1.11 and 1.12. These often threw a `PosDefException` (#610, closes #609).
+- Mooncake now differentiates the `logpdf` of a `to_distribution` model, which used to throw (#604, closes #603).
+- `BUGSExamples.VOLUME_2.biopsies` now has its own initial values, not those of the multivariate Orange Trees example. The reference results of `orange_trees` and `jaws` now match the published ones (#611).
 
 ## 0.18.5
 
