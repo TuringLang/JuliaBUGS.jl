@@ -70,7 +70,7 @@ The published reference posterior summaries for this example are:
 | Parameter | Mean  | Std    |
 |-----------|-------|--------|
 | `alpha0`  | 106.6 | 3.66   |
-| `beta.c`  | 6.186 | 0.1086 |
+| `beta.c`  | 6.186 | 0.1089 |
 | `sigma`   | 6.093 | 0.4643 |
 
 A correctly converged chain's `summarystats` should reproduce these values up to Monte Carlo error.
