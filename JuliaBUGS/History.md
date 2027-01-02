@@ -1,5 +1,11 @@
 # JuliaBUGS Changelog
 
+## 0.18.7
+
+### Bug Fixes
+
+- `BUGSExamples.VOLUME_1.rats` now has the published standard deviation of `beta.c` in its reference results, 0.1089. It was 0.1086.
+
 ## 0.18.6
 
 ### Improvements
