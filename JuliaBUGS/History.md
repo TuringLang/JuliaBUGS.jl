@@ -1,5 +1,11 @@
 # JuliaBUGS Changelog
 
+## 0.18.7
+
+### Improvements
+
+- Auto-marginalization, and `Gibbs` draws of finite discrete blocks, no longer slow down exponentially with the length of a chain of latent states because of how the model is written. It happened when the states and their observations were in separate loops and the parameters of the observations were data or came last. Where the evaluation order changes, recovered latents can change for a fixed seed (#617).
+
 ## 0.18.6
 
 ### Improvements

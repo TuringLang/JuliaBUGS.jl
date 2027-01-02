@@ -956,6 +956,55 @@ using JuliaBUGS.Model:
         end
     end
 
+    @testset "Evaluation order does not depend on how loops are written" begin
+        # Separate loops, with the parameters of the observations last.
+        chains_def = @bugs begin
+            for c in 1:C
+                z[c, 1] ~ dcat(p0[1:3])
+                for t in 2:N
+                    z[c, t] ~ dcat(P[z[c, t - 1], 1:3])
+                end
+            end
+            for c in 1:C
+                for t in 1:N
+                    y[c, t] ~ dnorm(mu[z[c, t]], 1)
+                end
+            end
+            for k in 1:3
+                mu[k] ~ dnorm(0, 1)
+            end
+        end
+        p0 = [0.5, 0.3, 0.2]
+        P = [0.8 0.1 0.1; 0.2 0.7 0.1; 0.1 0.3 0.6]
+        mu = [-1.0, 0.5, 2.0]
+        marginalized(C, N) = set_evaluation_mode(
+            settrans(
+                compile(
+                    chains_def, (C=C, N=N, p0=p0, P=P, y=reshape(sin.(1:(C * N)), C, N))
+                ),
+                true,
+            ),
+            UseAutoMarginalization(),
+        )
+        params(model) = getparams(initialize!(model, (; mu=mu)))
+
+        model = marginalized(1, 5)
+        y = sin.(1:5)
+        expected =
+            sum(logpdf.(Normal(0, 1), mu)) + log(
+                sum(Iterators.product(ntuple(_ -> 1:3, 5)...)) do z
+                    p0[z[1]] *
+                    prod(P[z[t - 1], z[t]] for t in 2:5) *
+                    prod(pdf(Normal(mu[z[t]], 1), y[t]) for t in 1:5)
+                end,
+            )
+        @test LogDensityProblems.logdensity(model, params(model)) ≈ expected
+
+        # One open state for each position, not 3^N or 3^C combinations.
+        cache = marginalized(5, 40).marginalization_cache
+        @test maximum(length, values(cache.minimal_cache_keys)) == 1
+    end
+
     @testset "The call stack does not grow with the model" begin
         chain_def = @bugs begin
             mu ~ dnorm(0, 1)
