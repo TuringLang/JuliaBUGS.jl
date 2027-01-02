@@ -1,0 +1,45 @@
+name: Reference fits
+
+on:
+  workflow_dispatch:
+    inputs:
+      examples:
+        description: Examples to fit, separated by spaces, or empty for all that have settings
+        default: ''
+      seed:
+        description: Random seed
+        default: '1'
+
+permissions:
+  contents: read
+
+jobs:
+  fit:
+    name: Reference fits
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.julia
+            ~/.julia/artifacts
+          key: ${{ runner.os }}-julia-reference-fits-${{ hashFiles('JuliaBUGS/**/Project.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-julia-reference-fits-
+
+      - name: Install packages
+        run: julia --project=JuliaBUGS/test -e 'using Pkg; Pkg.instantiate()'
+
+      - name: Fit the examples and compare
+        env:
+          EXAMPLES: ${{ inputs.examples }}
+          SEED: ${{ inputs.seed }}
+        # Unquoted, so that each example is its own argument.
+        run: julia --project=JuliaBUGS/test --threads=4 JuliaBUGS/test/reference_fits.jl $EXAMPLES

@@ -77,9 +77,9 @@ inits_alternative = (
 )
 
 reference_results = (
-    alpha0 = (mean = 106.6, std = 3.66),
-    var"beta.c" = (mean = 6.186, std = 0.1086),
-    sigma = (mean = 6.093, std = 0.4643)
+    alpha0 = (mean = 106.6, std = 3.66, mc_error = 0.0304),
+    var"beta.c" = (mean = 6.186, std = 0.1086, mc_error = 9.952E-4),
+    sigma = (mean = 6.093, std = 0.4643, mc_error = 0.005058)
 )
 
 rats = Example(name, original, data, inits, inits_alternative, reference_results)

@@ -24,16 +24,16 @@ inits_alternative = (var"alpha.star" = 1, beta = 1)
 
 # logit/logistic
 reference_results = (
-    var"alpha" = (mean = -60.78, std = 5.168),
-    var"beta" = (mean = 34.3, std = 2.904),
-    var"rhat[1]" = (mean = 3.571, std = 0.957),
-    var"rhat[2]" = (mean = 9.955, std = 1.691),
-    var"rhat[3]" = (mean = 22.51, std = 2.115),
-    var"rhat[4]" = (mean = 33.9, std = 1.768),
-    var"rhat[5]" = (mean = 50.04, std = 1.655),
-    var"rhat[6]" = (mean = 53.21, std = 1.108),
-    var"rhat[7]" = (mean = 59.14, std = 0.7393),
-    var"rhat[8]" = (mean = 58.68, std = 0.4284)
+    var"alpha" = (mean = -60.78, std = 5.168, mc_error = 0.05287),
+    var"beta" = (mean = 34.3, std = 2.904, mc_error = 0.02975),
+    var"rhat[1]" = (mean = 3.571, std = 0.957, mc_error = 0.008556),
+    var"rhat[2]" = (mean = 9.955, std = 1.691, mc_error = 0.01549),
+    var"rhat[3]" = (mean = 22.51, std = 2.115, mc_error = 0.01977),
+    var"rhat[4]" = (mean = 33.9, std = 1.768, mc_error = 0.01682),
+    var"rhat[5]" = (mean = 50.04, std = 1.655, mc_error = 0.01626),
+    var"rhat[6]" = (mean = 53.21, std = 1.108, mc_error = 0.01106),
+    var"rhat[7]" = (mean = 59.14, std = 0.7393, mc_error = 0.007362),
+    var"rhat[8]" = (mean = 58.68, std = 0.4284, mc_error = 0.004225)
 )
 # probit/phi
 # reference_results = (
